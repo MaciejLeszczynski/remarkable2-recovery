@@ -90,6 +90,8 @@ Then plan on B regardless.
 | 6 | `esphome/robovac.yaml` | Flash; entities appear in HA |
 | 7 | `homeassistant/template-vacuum.yaml` | One proper `vacuum.*` entity |
 
+**Wiring technique for any of these: `docs/08-physical-connection.md`.**
+
 `docs/03-keypad-injection.md` needs no remote at all, and is what
 `esphome/robovac.yaml` currently implements.
 
