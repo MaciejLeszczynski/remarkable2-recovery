@@ -1,0 +1,68 @@
+# ----------------------------------------------------------------------
+# Home Assistant: wrap the ESPHome entities in a real vacuum.* entity
+# so it gets the proper vacuum card, voice control and automations.
+#
+# Put this in configuration.yaml (or a !include'd package), then
+# Developer Tools -> YAML -> Reload template entities.
+#
+# NOTE: Template Vacuum still uses the legacy per-platform schema shown
+# here. If your HA version rejects it, check the current docs at
+# https://www.home-assistant.io/integrations/vacuum.template/ — it may
+# have been migrated into the modern `template:` block in your release.
+#
+# Entity IDs below assume the ESPHome device is named `robovac` with
+# friendly_name "Robot Vacuum". Check Developer Tools -> States and fix
+# them to match what actually appeared.
+# ----------------------------------------------------------------------
+
+vacuum:
+  - platform: template
+    vacuums:
+      robot_vacuum:
+        friendly_name: "Robot Vacuum"
+
+        value_template: "{{ states('sensor.robot_vacuum_status') }}"
+        battery_level_template: "{{ states('sensor.robot_vacuum_battery') | int(0) }}"
+
+        start:
+          - action: button.press
+            target:
+              entity_id: button.robot_vacuum_clean
+
+        stop:
+          - action: button.press
+            target:
+              entity_id: button.robot_vacuum_stop
+
+        pause:
+          - action: button.press
+            target:
+              entity_id: button.robot_vacuum_stop
+
+        return_to_base:
+          - action: button.press
+            target:
+              entity_id: button.robot_vacuum_return_to_dock
+
+        clean_spot:
+          - action: button.press
+            target:
+              entity_id: button.robot_vacuum_spot_clean
+
+        set_fan_speed:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ fan_speed == 'max' }}"
+                sequence:
+                  - action: button.press
+                    target:
+                      entity_id: button.robot_vacuum_max_power
+
+        fan_speeds:
+          - normal
+          - max
+
+        attribute_templates:
+          battery_voltage: "{{ states('sensor.robot_vacuum_battery_voltage') }}"
+          docked: "{{ is_state('binary_sensor.robot_vacuum_docked', 'on') }}"

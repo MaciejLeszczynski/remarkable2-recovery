@@ -1,0 +1,310 @@
+# ======================================================================
+#  Robot vacuum bridge — ESP32 inside the robot
+#  Commands  : IR LED aimed at the robot's own IR receiver
+#  Telemetry : battery voltage, dock/charge contacts, motor activity
+#
+#  >>> REPLACE every 0x0000 / PLACEHOLDER below with codes captured
+#  >>> using ir-sniffer.yaml. See docs/02-capture-ir.md.
+# ======================================================================
+
+substitutions:
+  name: robovac
+  friendly: Robot Vacuum
+
+  # ---- IR: fill these in from the sniffer log --------------------------
+  # These assume the remote decoded as NEC. If it decoded as something
+  # else (Samsung, RC5, JVC...) swap the transmit_nec actions for the
+  # matching transmit_* action. If nothing decoded, use the raw variants
+  # at the bottom of this file instead.
+  ir_address:   "0x0000"
+  ir_cmd_clean: "0x0000"
+  ir_cmd_stop:  "0x0000"
+  ir_cmd_dock:  "0x0000"
+  ir_cmd_spot:  "0x0000"
+  ir_cmd_max:   "0x0000"
+
+  # ---- Pins -----------------------------------------------------------
+  pin_ir_tx:    GPIO4     # 220R -> IR LED anode, cathode to GND
+  pin_dock:     GPIO18    # PC817 collector, active low = charge voltage present
+  pin_motor:    GPIO19    # PC817 collector, active low = fan/brush energised
+  pin_sda:      GPIO21
+  pin_scl:      GPIO22
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # The robot drives into corners. Don't let a dropout wedge it.
+  reboot_timeout: 15min
+  ap:
+    ssid: "${name}-setup"
+
+captive_portal:
+
+# ----------------------------------------------------------------------
+# IR transmitter
+# ----------------------------------------------------------------------
+remote_transmitter:
+  pin: ${pin_ir_tx}
+  carrier_duty_percent: 50%
+  # If the sniffer showed a 36 kHz or 40 kHz carrier, set it per-action
+  # with `carrier_frequency:` inside the transmit_* block.
+
+# ----------------------------------------------------------------------
+# I2C + ADS1115 for battery voltage
+# (delete this block if you're using the ESP32's internal ADC instead)
+# ----------------------------------------------------------------------
+i2c:
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  scan: true
+
+ads1115:
+  - address: 0x48
+
+# ----------------------------------------------------------------------
+# Sensors
+# ----------------------------------------------------------------------
+sensor:
+  - platform: ads1115
+    multiplexer: A0_GND
+    gain: 4.096
+    name: "Battery voltage"
+    id: batt_v
+    update_interval: 15s
+    unit_of_measurement: "V"
+    device_class: voltage
+    accuracy_decimals: 2
+    filters:
+      # 100k/20k divider -> multiply by 6. Trim this against a real meter.
+      - multiply: 6.0
+      - sliding_window_moving_average:
+          window_size: 8
+          send_every: 2
+
+  # ---- Internal-ADC alternative (worse; see docs/04 §3) ---------------
+  # - platform: adc
+  #   pin: GPIO34
+  #   attenuation: 12db
+  #   name: "Battery voltage"
+  #   id: batt_v
+  #   update_interval: 15s
+  #   filters:
+  #     - multiply: 6.0
+  #     - calibrate_linear:
+  #         - 2.55 -> 15.30     # measured pairs: ADC reading -> true volts
+  #         - 2.05 -> 12.40
+
+  - platform: template
+    name: "Battery"
+    id: batt_pct
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    lambda: 'return id(batt_v).state;'
+    update_interval: 15s
+    filters:
+      # PLACEHOLDER CURVE — 4S Li-ion. Measure your own pack.
+      # If the pack is Ni-MH the shape is completely different.
+      - calibrate_linear:
+          - 12.80 -> 0.0
+          - 14.40 -> 40.0
+          - 15.60 -> 75.0
+          - 16.60 -> 100.0
+      - clamp:
+          min_value: 0
+          max_value: 100
+
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 120s
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: gpio
+    name: "Docked"
+    id: docked
+    device_class: plug
+    pin:
+      number: ${pin_dock}
+      mode:
+        input: true
+        pullup: true
+      inverted: true        # opto pulls low when charge voltage present
+    filters:
+      - delayed_on: 500ms
+      - delayed_off: 2s
+
+  - platform: gpio
+    name: "Motor running"
+    id: motor_on
+    pin:
+      number: ${pin_motor}
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 300ms
+      - delayed_off: 3s
+
+text_sensor:
+  # Single string HA's template vacuum reads for its state.
+  - platform: template
+    name: "Status"
+    id: vac_status
+    update_interval: 5s
+    lambda: |-
+      // States HA's template vacuum understands:
+      // cleaning / docked / paused / idle / returning / error
+      if (id(docked).state)     { id(returning_flag) = false; return {"docked"}; }
+      if (id(motor_on).state)   { return {"cleaning"}; }
+      if (id(returning_flag))   { return {"returning"}; }
+      return {"idle"};
+
+# Latched "I told it to go home" flag, so HA can show 'returning'
+# until the dock sensor confirms arrival. Cleared above on docking.
+globals:
+  - id: returning_flag
+    type: bool
+    restore_value: false
+    initial_value: "false"
+
+# ----------------------------------------------------------------------
+# Commands
+# ----------------------------------------------------------------------
+script:
+  - id: send_clean
+    then:
+      - lambda: 'id(returning_flag) = false;'
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${ir_cmd_clean}
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+  - id: send_stop
+    then:
+      - lambda: 'id(returning_flag) = false;'
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${ir_cmd_stop}
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+  - id: send_dock
+    then:
+      - lambda: 'id(returning_flag) = true;'
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${ir_cmd_dock}
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+button:
+  - platform: template
+    name: "Clean"
+    icon: mdi:play
+    on_press:
+      - script.execute: send_clean
+
+  - platform: template
+    name: "Stop"
+    icon: mdi:stop
+    on_press:
+      - script.execute: send_stop
+
+  - platform: template
+    name: "Return to dock"
+    icon: mdi:home-import-outline
+    on_press:
+      - script.execute: send_dock
+
+  - platform: template
+    name: "Spot clean"
+    icon: mdi:target
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${ir_cmd_spot}
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+  - platform: template
+    name: "Max power"
+    icon: mdi:fan-speed-3
+    on_press:
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${ir_cmd_max}
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+  - platform: restart
+    name: "Restart bridge"
+    entity_category: diagnostic
+
+# ======================================================================
+#  OPTIONAL BLOCKS — uncomment as needed
+# ======================================================================
+
+# ---- Raw IR, when nothing decoded ------------------------------------
+# button:
+#   - platform: template
+#     name: "Clean (raw)"
+#     on_press:
+#       - remote_transmitter.transmit_raw:
+#           carrier_frequency: 38kHz
+#           code: [9000, -4500, 560, -560, 560, -1690, ...]
+
+# ---- UART telemetry, if J10 turned out to be serial -------------------
+# uart:
+#   id: vac_uart
+#   rx_pin: GPIO16        # LISTEN ONLY: do not wire TX until you know
+#   baud_rate: 115200     #              the port is safe to drive
+#   debug:
+#     direction: RX
+#     dummy_receiver: true
+#     after:
+#       delimiter: "\n"
+#     sequence:
+#       - lambda: UARTDebug::log_string(direction, bytes);
+
+# ---- Low-voltage self-protection (raw-pack power only) ----------------
+# deep_sleep:
+#   id: lvc_sleep
+#   run_duration: 10min
+#   sleep_duration: 60min
+# interval:
+#   - interval: 60s
+#     then:
+#       - if:
+#           condition:
+#             lambda: 'return id(batt_v).state < 12.4 && !id(docked).state;'
+#           then:
+#             - logger.log: "Pack low and off-dock - sleeping to protect cells"
+#             - deep_sleep.enter: lvc_sleep

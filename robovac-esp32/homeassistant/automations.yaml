@@ -1,0 +1,50 @@
+# Optional quality-of-life automations.
+
+- alias: "Vacuum - notify when it finishes"
+  triggers:
+    - trigger: state
+      entity_id: vacuum.robot_vacuum
+      from: "cleaning"
+      to: "docked"
+  actions:
+    - action: notify.persistent_notification
+      data:
+        title: "Vacuum"
+        message: "Finished and docked at {{ now().strftime('%H:%M') }}."
+
+- alias: "Vacuum - warn if it stalls off-dock"
+  description: >
+    No motor activity and not docked for 10 minutes usually means it's
+    stuck, wedged, or its battery died somewhere awkward.
+  triggers:
+    - trigger: state
+      entity_id: vacuum.robot_vacuum
+      to: "idle"
+      for: "00:10:00"
+  conditions:
+    - condition: state
+      entity_id: binary_sensor.robot_vacuum_docked
+      state: "off"
+  actions:
+    - action: notify.persistent_notification
+      data:
+        title: "Vacuum may be stuck"
+        message: "Idle and off-dock for 10 minutes. Battery {{ states('sensor.robot_vacuum_battery') }}%."
+
+- alias: "Vacuum - clean weekdays at 10:17"
+  triggers:
+    - trigger: time
+      at: "10:17:00"
+  conditions:
+    - condition: time
+      weekday: [mon, tue, wed, thu, fri]
+    - condition: numeric_state
+      entity_id: sensor.robot_vacuum_battery
+      above: 60
+    - condition: state
+      entity_id: binary_sensor.robot_vacuum_docked
+      state: "on"
+  actions:
+    - action: vacuum.start
+      target:
+        entity_id: vacuum.robot_vacuum
