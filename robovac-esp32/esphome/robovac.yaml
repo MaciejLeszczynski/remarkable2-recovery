@@ -1,15 +1,18 @@
 # ======================================================================
-#  Path B — wired IR injection + physical telemetry
+#  Path C — keypad injection + physical telemetry   (NO REMOTE NEEDED)
 #
-#  Commands  : ESP32 -> N-FET -> the IR receiver's output line (wired,
-#              carrier-free envelope). See docs/06-wired-ir-injection.md
+#  Commands  : ESP32 -> N-FET -> the robot's CLEAN button contacts.
+#              See docs/03-keypad-injection.md
 #  Telemetry : battery voltage, dock contacts, motor activity.
 #
-#  Use this when there's no Tuya/Wi-Fi header (tuya-bridge.yaml) but you
-#  do have the remote's codes.
+#  On the ILIFE V55 Pro the on-unit CLEAN button is a toggle: press to
+#  start, press again to pause. So "start" and "stop" are the same
+#  press — this config uses the motor sensor to decide whether a press
+#  is actually needed, which is what makes the HA vacuum entity behave.
 #
-#  >>> REPLACE every PLACEHOLDER raw array with timings captured using
-#  >>> ir-sniffer.yaml. See docs/02-capture-ir.md.
+#  Return-to-dock is NOT on the robot's button, only on the IR remote.
+#  If you want it, uncomment the IR injection block near the bottom and
+#  see docs/06-wired-ir-injection.md.
 # ======================================================================
 
 substitutions:
@@ -17,7 +20,8 @@ substitutions:
   friendly: Robot Vacuum
 
   # ---- Pins -----------------------------------------------------------
-  pin_ir_inject: GPIO4      # 100R -> gate of BSS138; drain on the IR net
+  pin_btn_clean: GPIO23     # 100R -> gate of BSS138; drain on CLEAN button
+  pin_ir_inject: GPIO4      # only used if you enable the IR block below
   pin_dock:      GPIO18     # PC817 collector, low = charge voltage present
   pin_motor:     GPIO19     # PC817 collector, low = fan/brush energised
   pin_sda:       GPIO21
@@ -53,22 +57,20 @@ wifi:
 captive_portal:
 
 # ----------------------------------------------------------------------
-# Transmitter
+# Button injection
 #
-# WIRED MODE: the FET inverts (GPIO high = line low = IR mark), so the
-# pin is NOT inverted, and every transmit must use transmit_raw with
-# carrier_frequency: 0Hz. The receiver already demodulated the 38 kHz —
-# putting a carrier back on the wire makes the MCU's decoder fail.
+# One N-FET per button: GPIO high -> FET on -> button line pulled to
+# GND -> the MCU sees a press. The original button stays wired in
+# parallel and keeps working.
 #
-# The protocol helpers (transmit_nec etc.) hard-code 38 kHz in their
-# encoders with no YAML override, so they cannot be used in wired mode.
+# VERIFY FIRST that the buttons are discrete switches to ground and not
+# an ADC resistor ladder on a single pin — see docs/03 §"Type B". ILIFE
+# specify "mechanical button", which suggests discrete, but measure.
 # ----------------------------------------------------------------------
-remote_transmitter:
-  pin:
-    number: ${pin_ir_inject}
-    mode:
-      output: true
-  carrier_duty_percent: 100%
+output:
+  - platform: gpio
+    id: btn_clean
+    pin: ${pin_btn_clean}
 
 # ----------------------------------------------------------------------
 # I2C + ADS1115 for battery voltage
@@ -194,89 +196,67 @@ text_sensor:
 
 # ----------------------------------------------------------------------
 # Commands
-#
-# Paste the raw arrays from `esphome logs ir-sniffer.yaml`. Positive
-# numbers are marks (line pulled low), negative are spaces.
 # ----------------------------------------------------------------------
 script:
-  - id: send_clean
+  # Raw toggle: one short press of CLEAN.
+  - id: press_clean
     then:
-      - lambda: 'id(returning_flag) = false;'
-      - remote_transmitter.transmit_raw:
-          carrier_frequency: 0Hz
-          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
-          repeat:
-            times: 3
-            wait_time: 40ms
+      - output.turn_on: btn_clean
+      - delay: 150ms
+      - output.turn_off: btn_clean
 
-  - id: send_stop
+  # Long press. On the V55 Pro ~3 s on the robot's own CLEAN button puts
+  # it to sleep (it does NOT send it to the dock — that's remote-only).
+  - id: press_clean_long
     then:
-      - lambda: 'id(returning_flag) = false;'
-      - remote_transmitter.transmit_raw:
-          carrier_frequency: 0Hz
-          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
-          repeat:
-            times: 3
-            wait_time: 40ms
+      - output.turn_on: btn_clean
+      - delay: 3500ms
+      - output.turn_off: btn_clean
 
-  - id: send_dock
+  # HA sends start/stop as distinct commands, but the robot only has a
+  # toggle. Use the motor sensor to press only when it would change
+  # something, otherwise "start" on an already-cleaning robot pauses it.
+  - id: start_clean
     then:
-      - lambda: 'id(returning_flag) = true;'
-      - remote_transmitter.transmit_raw:
-          carrier_frequency: 0Hz
-          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
-          repeat:
-            times: 3
-            wait_time: 40ms
+      - if:
+          condition:
+            binary_sensor.is_off: motor_on
+          then:
+            - script.execute: press_clean
 
-  - id: send_spot
+  - id: stop_clean
     then:
-      - remote_transmitter.transmit_raw:
-          carrier_frequency: 0Hz
-          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
-          repeat:
-            times: 3
-            wait_time: 40ms
-
-  - id: send_max
-    then:
-      - remote_transmitter.transmit_raw:
-          carrier_frequency: 0Hz
-          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
-          repeat:
-            times: 3
-            wait_time: 40ms
+      - if:
+          condition:
+            binary_sensor.is_on: motor_on
+          then:
+            - script.execute: press_clean
 
 button:
   - platform: template
     name: "Clean"
     icon: mdi:play
     on_press:
-      - script.execute: send_clean
+      - script.execute: start_clean
 
   - platform: template
     name: "Stop"
     icon: mdi:stop
     on_press:
-      - script.execute: send_stop
+      - script.execute: stop_clean
 
   - platform: template
-    name: "Return to dock"
-    icon: mdi:home-import-outline
+    name: "Toggle CLEAN button"
+    icon: mdi:gesture-tap-button
+    entity_category: diagnostic
     on_press:
-      - script.execute: send_dock
+      - script.execute: press_clean
 
   - platform: template
-    name: "Spot clean"
-    icon: mdi:target
+    name: "Sleep (long press)"
+    icon: mdi:sleep
     on_press:
-      - script.execute: send_spot
-
-  - platform: template
-    name: "Max power"
-    icon: mdi:fan-speed-3
-    on_press:
-      - script.execute: send_max
+      - script.execute: press_clean_long
 
   - platform: restart
     name: "Restart bridge"
@@ -286,22 +266,38 @@ button:
 #  OPTIONAL BLOCKS — uncomment as needed
 # ======================================================================
 
-# ---- Optical fallback (IR LED instead of a wired tap) -----------------
-# Swap the remote_transmitter block above for:
+# ---- IR upgrade: adds return-to-dock, spot, edge, max ----------------
+# Needs the remote's codes (docs/02) and a second FET on the IR
+# receiver's output line (docs/06). The FET inverts, so the pin is NOT
+# inverted; and the wire carries the already-demodulated envelope, so
+# every transmit MUST use carrier_frequency: 0Hz. The protocol helpers
+# (transmit_nec etc.) hard-code 38 kHz with no YAML override and so
+# cannot be used here.
 #
 # remote_transmitter:
-#   pin: GPIO4            # 220R -> IR LED anode, cathode to GND
-#   carrier_duty_percent: 50%
+#   pin:
+#     number: GPIO4
+#     mode:
+#       output: true
+#   carrier_duty_percent: 100%
 #
-# ...and then the protocol helpers DO work, because the carrier is
-# wanted again:
+# script:
+#   - id: send_dock
+#     then:
+#       - lambda: 'id(returning_flag) = true;'
+#       - remote_transmitter.transmit_raw:
+#           carrier_frequency: 0Hz
+#           code: [9000, -4500, 560, -560]     # from ir-sniffer.yaml
+#           repeat:
+#             times: 3
+#             wait_time: 40ms
 #
-#   - remote_transmitter.transmit_nec:
-#       address: 0x1234
-#       command: 0x5678
-#       repeat:
-#         times: 3
-#         wait_time: 40ms
+# button:
+#   - platform: template
+#     name: "Return to dock"
+#     icon: mdi:home-import-outline
+#     on_press:
+#       - script.execute: send_dock
 
 # ---- UART telemetry, if J10 turned out to be a serial log -------------
 # uart:
