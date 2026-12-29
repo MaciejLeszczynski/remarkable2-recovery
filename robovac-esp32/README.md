@@ -41,6 +41,7 @@ hijack". There are four, in descending order of payoff:
 | **A** | Wi-Fi-module header (Tuya UART) | Full two-way control + all telemetry | 3 wires, zero reversing — *but probably not present, see below* |
 | **C** | Keypad lines | Start/stop/dock | No remote needed; no telemetry at all |
 | **D** | J10 (SWD) | Firmware knowledge, maybe | Not a control channel. See below. |
+| **E** | **Replace the firmware entirely** | The whole robot, no faking anything | 40–100 h. `docs/07`. Reversible — see there. |
 
 ### Why J10 is almost certainly not the answer
 
@@ -89,8 +90,16 @@ Then plan on B regardless.
 | 6 | `esphome/robovac.yaml` | Flash; entities appear in HA |
 | 7 | `homeassistant/template-vacuum.yaml` | One proper `vacuum.*` entity |
 
-`docs/03-keypad-injection.md` is the fallback for step 3 if you don't have the
-remote.
+`docs/03-keypad-injection.md` needs no remote at all, and is what
+`esphome/robovac.yaml` currently implements.
+
+### Or skip all of that: `docs/07-firmware-replacement.md`
+
+Hold the STM32 in reset and let an ESP32 run the robot outright. Bigger job
+(40–100 h, mostly tracing nets and reverse-engineering the dock beacon) but it
+ends with a real `vacuum` entity and no command channel to fake. Crucially it's
+**reversible at every stage** — release NRST and the stock firmware is back,
+untouched. Skeleton firmware with tested decision logic is in `firmware/`.
 
 ## 4. Bill of materials
 
