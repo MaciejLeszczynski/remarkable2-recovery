@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V55 Pro ESP32 conversion</title>
+<meta name="claude:search" content="A step-by-step workbench plan for converting an ILIFE V55 Pro robot vacuum to ESP32 control for Home Assistant, with hand-drawn SVG schematics. Covers holding the STM32F091 in reset so the swap stays reversible, intercepting motors and sensors at the JST connectors, building the driver carrier board, cliff-sensor bias with ambient-light cancellation, and dock beacon homing. Nine numbered phases with a bill of materials, wiring diagrams and a control-loop state chart.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* Layout: single-column technical brief on a ~68ch measure; numbered phase
+   cards; figures break out wider than the text column. */
+:root{
+  --paper:#f3f1ec;
+  --panel:#fffefb;
+  --ink:#15181b;
+  --ink-soft:#555d64;
+  --rule:#d9d4ca;
+  --accent:#0d6354;      /* solder mask */
+  --copper:#9c5420;      /* caution */
+  --danger:#a01d1d;
+  --font-display:"IBM Plex Sans Condensed","Helvetica Neue",Arial,sans-serif;
+  --font-body:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  --font-mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#15181a; --panel:#1c2023; --ink:#e9e7e2; --ink-soft:#9ba4ab;
+    --rule:#2d3338; --accent:#4cb8a1; --copper:#d8914f; --danger:#e07272;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#15181a; --panel:#1c2023; --ink:#e9e7e2; --ink-soft:#9ba4ab;
+  --rule:#2d3338; --accent:#4cb8a1; --copper:#d8914f; --danger:#e07272;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--font-body);font-size:16px;line-height:1.58;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:860px;margin:0 auto;padding:0 20px 96px}
+header{padding:56px 0 28px;border-bottom:2px solid var(--ink)}
+.eyebrow{
+  font-family:var(--font-mono);font-size:12px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--accent);margin:0 0 14px
+}
+h1{
+  font-family:var(--font-display);font-weight:700;font-size:clamp(34px,6vw,54px);
+  line-height:1.04;margin:0 0 16px;text-wrap:balance;letter-spacing:-.01em
+}
+.standfirst{font-size:18px;color:var(--ink-soft);margin:0;max-width:62ch}
+.facts{
+  display:flex;flex-wrap:wrap;gap:0 28px;margin:26px 0 0;padding:0;list-style:none;
+  font-family:var(--font-mono);font-size:12.5px;color:var(--ink-soft)
+}
+.facts b{color:var(--ink);font-weight:600}
+h2{
+  font-family:var(--font-display);font-weight:700;font-size:26px;
+  margin:0 0 6px;text-wrap:balance;letter-spacing:-.005em
+}
+h3{font-family:var(--font-display);font-weight:600;font-size:18px;margin:26px 0 8px}
+p{margin:0 0 14px;max-width:68ch}
+a{color:var(--accent);text-underline-offset:3px}
+code{font-family:var(--font-mono);font-size:.88em;background:var(--panel);
+  border:1px solid var(--rule);border-radius:3px;padding:1px 5px}
+/* contents */
+.toc{margin:30px 0 0;padding:20px 22px;background:var(--panel);
+  border:1px solid var(--rule);border-radius:4px}
+.toc h2{font-size:15px;font-family:var(--font-mono);font-weight:600;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:12px}
+.toc ol{margin:0;padding-left:0;list-style:none;counter-reset:t;
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 24px}
+.toc li{counter-increment:t;font-size:14.5px}
+.toc li::before{content:counter(t,decimal-leading-zero);font-family:var(--font-mono);
+  color:var(--accent);margin-right:10px;font-size:12px}
+.toc a{text-decoration:none}
+.toc a:hover{text-decoration:underline}
+/* phases */
+.phase{margin:52px 0 0;padding-top:26px;border-top:1px solid var(--rule)}
+.phase-head{display:flex;gap:16px;align-items:baseline;margin-bottom:10px}
+.num{
+  font-family:var(--font-mono);font-size:13px;font-weight:600;color:var(--paper);
+  background:var(--accent);border-radius:3px;padding:3px 8px;flex:none;
+  position:relative;top:-3px
+}
+.meta{font-family:var(--font-mono);font-size:12px;color:var(--ink-soft);
+  margin:0 0 18px;letter-spacing:.02em}
+ol.steps{margin:14px 0 18px;padding-left:22px;max-width:68ch}
+ol.steps li{margin-bottom:9px}
+ul.plain{margin:10px 0 16px;padding-left:20px;max-width:68ch}
+ul.plain li{margin-bottom:7px}
+/* callouts */
+.note{border-left:3px solid var(--accent);background:var(--panel);
+  padding:14px 18px;margin:20px 0;border-radius:0 4px 4px 0}
+.note.warn{border-left-color:var(--copper)}
+.note.stop{border-left-color:var(--danger)}
+.note p:last-child{margin-bottom:0}
+.note .label{font-family:var(--font-mono);font-size:11px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--accent);display:block;margin-bottom:6px;font-weight:600}
+.note.warn .label{color:var(--copper)}
+.note.stop .label{color:var(--danger)}
+/* figures */
+figure{margin:26px 0;background:var(--panel);border:1px solid var(--rule);
+  border-radius:4px;padding:20px 18px 14px;overflow-x:auto}
+figure svg{display:block;width:100%;max-width:100%;height:auto;color:var(--ink)}
+figcaption{font-size:13.5px;color:var(--ink-soft);margin-top:14px;
+  padding-top:12px;border-top:1px solid var(--rule);max-width:72ch}
+.hue{color:var(--accent)}
+/* tables */
+.tw{overflow-x:auto;margin:20px 0}
+table{border-collapse:collapse;width:100%;font-size:14.5px;
+  font-variant-numeric:tabular-nums;min-width:460px}
+th,td{text-align:left;padding:8px 14px 8px 0;border-bottom:1px solid var(--rule);
+  vertical-align:top}
+th{font-family:var(--font-mono);font-size:11.5px;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--ink-soft);font-weight:600}
+td.mono{font-family:var(--font-mono);font-size:13px}
+footer{margin-top:64px;padding-top:22px;border-top:2px solid var(--ink);
+  font-size:13.5px;color:var(--ink-soft)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:460px){
+  .phase-head{flex-wrap:wrap;gap:8px}
+  figure{padding:14px 12px 10px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">Workbench plan &middot; build order</p>
+  <h1>Converting the V55 Pro to ESP32 control</h1>
+  <p class="standfirst">Nine phases that take an ILIFE V55 Pro from a dumb infrared-only
+  vacuum to a Home Assistant <code>vacuum</code> entity &mdash; without erasing anything,
+  and with an undo at every stage.</p>
+  <ul class="facts">
+    <li><b>STM32F091VCT6</b> &middot; LQFP100, Cortex-M0</li>
+    <li><b>14.4&ndash;16.8&nbsp;V</b> 4S Li-ion</li>
+    <li><b>~4</b> soldered joints</li>
+    <li><b>40&ndash;80&nbsp;h</b> realistic</li>
+  </ul>
+
+  <nav class="toc" aria-label="Contents">
+    <h2>Phases</h2>
+    <ol>
+      <li><a href="#p0">Understand the shape</a></li>
+      <li><a href="#p1">The NRST check</a></li>
+      <li><a href="#p2">Identify the connectors</a></li>
+      <li><a href="#p3">Build pass-through pigtails</a></li>
+      <li><a href="#p4">Build the carrier board</a></li>
+      <li><a href="#p5">Sensor bias</a></li>
+      <li><a href="#p6">Power and ground</a></li>
+      <li><a href="#p7">Firmware bring-up</a></li>
+      <li><a href="#p8">Docking</a></li>
+    </ol>
+  </nav>
+</header>
+
+<!-- ============================ PHASE 0 ============================ -->
+<section class="phase" id="p0">
+  <div class="phase-head"><span class="num">00</span><h2>Understand the shape of it</h2></div>
+  <p class="meta">Reading only &middot; 20 minutes</p>
+
+  <p>The instinct is to desolder the STM32 and solder thirty wires in its place. Don't.
+  Two decisions make this a weekend-sized job instead of a month-sized one.</p>
+
+  <p><b>The mainboard stays.</b> It keeps doing battery management, charge termination
+  and the regulated rails &mdash; none of which you want to reimplement. The STM32 stays
+  on it, held in reset.</p>
+
+  <p><b>You intercept at the connectors.</b> Every motor and sensor reaches the MCU
+  through one of the board's roughly fifteen JST plugs. Unplug them from the mainboard
+  and into your own carrier, and the only wires you ever solder to the PCB are reset,
+  power, ground and charge detect.</p>
+
+  <figure>
+    <svg viewBox="0 0 760 350" role="img" aria-label="The ILIFE mainboard keeps battery management, charging and the power rails, with the STM32 held in reset. Four soldered wires carry reset, 5 volts, ground and charge detect to an ESP32 carrier board, which takes over the motors and sensors through their original connectors.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="currentColor"/>
+        </marker>
+        <marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#0d6354"/>
+        </marker>
+      </defs>
+      <g font-family="IBM Plex Mono, monospace" font-size="12" fill="currentColor">
+
+        <!-- mainboard -->
+        <rect x="14" y="46" width="208" height="236" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="118" y="36" text-anchor="middle" font-size="13" font-weight="600">ILIFE mainboard</text>
+        <text x="118" y="300" text-anchor="middle" font-size="11" opacity=".65">stays in place</text>
+        <rect x="30" y="62" width="176" height="26" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="118" y="79" text-anchor="middle" font-size="11">battery management</text>
+        <rect x="30" y="94" width="176" height="26" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="118" y="111" text-anchor="middle" font-size="11">charge termination</text>
+        <rect x="30" y="126" width="176" height="26" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="118" y="143" text-anchor="middle" font-size="11">3V3 + 5V rails</text>
+        <rect x="30" y="170" width="176" height="52" rx="3" fill="none" stroke="#9c5420" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <text x="118" y="190" text-anchor="middle" font-size="11.5" fill="#9c5420" font-weight="600">STM32F091</text>
+        <text x="118" y="207" text-anchor="middle" font-size="11" fill="#9c5420">held in reset</text>
+        <rect x="30" y="232" width="176" height="26" rx="3" fill="none" stroke="currentColor" opacity=".3"/>
+        <text x="118" y="249" text-anchor="middle" font-size="10.5" opacity=".6">H-bridges &mdash; idle, unused</text>
+
+        <!-- carrier -->
+        <rect x="300" y="46" width="200" height="236" rx="4" fill="none" stroke="#0d6354" stroke-width="2"/>
+        <text x="400" y="36" text-anchor="middle" font-size="13" font-weight="600" fill="#0d6354">ESP32 carrier</text>
+        <rect x="316" y="70" width="168" height="30" rx="3" fill="none" stroke="#0d6354"/>
+        <text x="400" y="89" text-anchor="middle" font-size="11.5" fill="#0d6354">ESP32</text>
+        <rect x="316" y="110" width="168" height="30" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="400" y="129" text-anchor="middle" font-size="11">TB6612 &mdash; 2 wheels</text>
+        <rect x="316" y="150" width="168" height="30" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="400" y="169" text-anchor="middle" font-size="11">3 &times; N-FET + diode</text>
+        <rect x="316" y="190" width="168" height="30" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="400" y="209" text-anchor="middle" font-size="11">sensor bias resistors</text>
+        <rect x="316" y="232" width="168" height="26" rx="3" fill="none" stroke="currentColor" opacity=".55"/>
+        <text x="400" y="249" text-anchor="middle" font-size="11">Wi-Fi &rarr; MQTT</text>
+
+        <!-- devices -->
+        <rect x="578" y="46" width="168" height="236" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="662" y="36" text-anchor="middle" font-size="13" font-weight="600">Motors &amp; sensors</text>
+        <text x="662" y="74" text-anchor="middle" font-size="11">2 &times; drive motor</text>
+        <text x="662" y="96" text-anchor="middle" font-size="11">fan, 2 &times; brush</text>
+        <text x="662" y="118" text-anchor="middle" font-size="11">4 &times; cliff sensor</text>
+        <text x="662" y="140" text-anchor="middle" font-size="11">bumper, wheel drop</text>
+        <text x="662" y="162" text-anchor="middle" font-size="11">encoders</text>
+        <text x="662" y="184" text-anchor="middle" font-size="11">dock IR receivers</text>
+        <text x="662" y="206" text-anchor="middle" font-size="11">dustbin switch</text>
+        <text x="662" y="252" text-anchor="middle" font-size="10.5" opacity=".65">unchanged &mdash; same</text>
+        <text x="662" y="267" text-anchor="middle" font-size="10.5" opacity=".65">plugs, new socket</text>
+
+        <!-- solder link -->
+        <line x1="222" y1="130" x2="298" y2="130" stroke="#0d6354" stroke-width="2" marker-end="url(#arA)"/>
+        <text x="260" y="118" text-anchor="middle" font-size="10.5" fill="#0d6354" font-weight="600">4 wires</text>
+        <text x="260" y="148" text-anchor="middle" font-size="10" fill="#0d6354">NRST &middot; 5V</text>
+        <text x="260" y="161" text-anchor="middle" font-size="10" fill="#0d6354">GND &middot; charge</text>
+        <text x="260" y="176" text-anchor="middle" font-size="9.5" fill="#0d6354" opacity=".8">soldered</text>
+
+        <!-- carrier to devices -->
+        <line x1="500" y1="140" x2="576" y2="140" stroke="currentColor" stroke-width="2" marker-end="url(#ar)" marker-start="url(#ar)"/>
+        <text x="538" y="128" text-anchor="middle" font-size="10.5" font-weight="600">pigtails</text>
+        <text x="538" y="160" text-anchor="middle" font-size="10">plug &amp; socket</text>
+
+        <!-- severed original path -->
+        <path d="M70 282 L70 322 L662 322 L662 284" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="5 4" opacity=".5"/>
+        <line x1="376" y1="310" x2="404" y2="334" stroke="#a01d1d" stroke-width="2.5"/>
+        <line x1="404" y1="310" x2="376" y2="334" stroke="#a01d1d" stroke-width="2.5"/>
+        <text x="390" y="302" text-anchor="middle" font-size="10.5" fill="#a01d1d">original path &mdash; unplugged</text>
+      </g>
+    </svg>
+    <figcaption>The only hard connection between the old world and the new is four
+    soldered wires. Everything else moves by unplugging it from one socket and into
+    another, which is also how you put it back.</figcaption>
+  </figure>
+
+  <div class="note stop">
+    <span class="label">The one irreversible thing</span>
+    <p>Never clear the STM32's read-out protection. <code>mass_erase</code>,
+    <code>stm32f0x unlock</code> and ST-Link's &ldquo;disable read-out protection&rdquo;
+    all wipe the flash, the stock firmware exists nowhere else, and ILIFE will not sell
+    you a replacement. You gain nothing from it in this plan. Everything below is
+    reversible; this is not.</p>
+  </div>
+</section>
+
+<!-- ============================ PHASE 1 ============================ -->
+<section class="phase" id="p1">
+  <div class="phase-head"><span class="num">01</span><h2>The NRST check</h2></div>
+  <p class="meta">Multimeter &middot; 1 hour &middot; do this before buying anything</p>
+
+  <p>Pull <code>NRST</code> (pin 14) low and the STM32 parks in reset with every GPIO
+  high-impedance. Its motor outputs stop driving, its inputs stop loading, and the board
+  is yours &mdash; with the stock firmware completely intact. Release it and the vacuum
+  is stock again.</p>
+
+  <figure>
+    <svg viewBox="0 0 740 232" role="img" aria-label="With reset released the STM32 drives the shared signal lines. With reset held low every pin goes high impedance, so the ESP32 can drive the same lines without contention.">
+      <g font-family="IBM Plex Mono, monospace" font-size="11.5" fill="currentColor">
+        <!-- left panel -->
+        <text x="20" y="20" font-size="12.5" font-weight="600">NRST released &mdash; stock</text>
+        <rect x="20" y="36" width="120" height="56" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="80" y="60" text-anchor="middle" font-size="11.5">STM32</text>
+        <text x="80" y="78" text-anchor="middle" font-size="10.5" opacity=".7">driving</text>
+        <line x1="140" y1="64" x2="250" y2="64" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"/>
+        <rect x="20" y="130" width="120" height="56" rx="3" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".4"/>
+        <text x="80" y="154" text-anchor="middle" font-size="11.5" opacity=".5">ESP32</text>
+        <text x="80" y="172" text-anchor="middle" font-size="10.5" opacity=".5">absent</text>
+        <line x1="250" y1="36" x2="250" y2="200" stroke="currentColor" stroke-width="2.5"/>
+        <text x="262" y="120" font-size="11">H-bridge in,</text>
+        <text x="262" y="135" font-size="11">sensor nets</text>
+
+        <!-- divider -->
+        <line x1="368" y1="10" x2="368" y2="222" stroke="currentColor" stroke-width="1" opacity=".3" stroke-dasharray="4 4"/>
+
+        <!-- right panel -->
+        <text x="396" y="20" font-size="12.5" font-weight="600" fill="#0d6354">NRST held low &mdash; yours</text>
+        <rect x="396" y="36" width="120" height="56" rx="3" fill="none" stroke="#9c5420" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <text x="456" y="60" text-anchor="middle" font-size="11.5" fill="#9c5420">STM32</text>
+        <text x="456" y="78" text-anchor="middle" font-size="10.5" fill="#9c5420">high-Z</text>
+        <line x1="516" y1="64" x2="612" y2="64" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 4" opacity=".35"/>
+        <line x1="552" y1="52" x2="572" y2="76" stroke="#a01d1d" stroke-width="2"/>
+        <line x1="572" y1="52" x2="552" y2="76" stroke="#a01d1d" stroke-width="2"/>
+        <rect x="396" y="130" width="120" height="56" rx="3" fill="none" stroke="#0d6354" stroke-width="2"/>
+        <text x="456" y="154" text-anchor="middle" font-size="11.5" fill="#0d6354">ESP32</text>
+        <text x="456" y="172" text-anchor="middle" font-size="10.5" fill="#0d6354">driving</text>
+        <line x1="516" y1="158" x2="610" y2="158" stroke="#0d6354" stroke-width="2" marker-end="url(#arA)"/>
+        <line x1="612" y1="36" x2="612" y2="200" stroke="currentColor" stroke-width="2.5"/>
+        <text x="624" y="120" font-size="11">same nets,</text>
+        <text x="624" y="135" font-size="11">no contention</text>
+      </g>
+    </svg>
+    <figcaption>Reset is the whole trick: it removes one driver from the shared nets so
+    another can take them, and putting it back is a wire you pull off.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li>Find <code>NRST</code>: pin 14, or buzz for a test point on that net. Confirm it
+    sits at 3.3&nbsp;V with the robot awake.</li>
+    <li>Pull it to ground through a <b>1&nbsp;k&Omega;</b> resistor. The robot should go
+    dead &mdash; no LED, no beep.</li>
+    <li><b>Now measure the 3.3&nbsp;V rail.</b> Press <code>CLEAN</code>. Does the rail
+    stay up?</li>
+    <li>Release <code>NRST</code>. The robot should come back exactly as before.</li>
+  </ol>
+
+  <div class="note warn">
+    <span class="label">If the rail collapses</span>
+    <p>The board has a soft power latch &mdash; the MCU asserts a line that keeps the
+    regulators alive after the button press, and holding it in reset switches everything
+    off. Find that line (an MCU pin driving a P-FET, or a buck converter's enable) and
+    have the ESP32 hold it high instead. If you can't find it, stop and reconsider: the
+    whole plan rests on the board staying powered without its MCU.</p>
+  </div>
+</section>
+
+<!-- ============================ PHASE 2 ============================ -->
+<section class="phase" id="p2">
+  <div class="phase-head"><span class="num">02</span><h2>Identify the connectors</h2></div>
+  <p class="meta">Calipers &middot; 1&ndash;2 hours</p>
+
+  <p>Pin pitch names the family. Measure centre-to-centre across several pins and divide,
+  rather than guessing from one gap.</p>
+
+  <figure>
+    <svg viewBox="0 0 720 168" role="img" aria-label="Five connector families drawn to relative scale: JST XH at 2.5 millimetres, PH at 2.0, ZH at 1.5, GH or PicoBlade at 1.25, and SH at 1.0 millimetres.">
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">
+        <g transform="translate(24,30)">
+          <rect x="0" y="0" width="92" height="34" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="16" cy="17" r="3"/><circle cx="39" cy="17" r="3"/>
+          <circle cx="62" cy="17" r="3"/><circle cx="85" cy="17" r="3" opacity=".25"/>
+          <text x="46" y="56" text-anchor="middle" font-weight="600">2.50 mm</text>
+          <text x="46" y="72" text-anchor="middle" opacity=".7">JST XH</text>
+          <text x="46" y="92" text-anchor="middle" font-size="10" opacity=".6">battery, motors</text>
+        </g>
+        <g transform="translate(160,30)">
+          <rect x="0" y="0" width="76" height="34" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="14" cy="17" r="2.6"/><circle cx="32" cy="17" r="2.6"/>
+          <circle cx="50" cy="17" r="2.6"/><circle cx="68" cy="17" r="2.6" opacity=".25"/>
+          <text x="38" y="56" text-anchor="middle" font-weight="600">2.00 mm</text>
+          <text x="38" y="72" text-anchor="middle" opacity=".7">JST PH</text>
+          <text x="38" y="92" text-anchor="middle" font-size="10" opacity=".6">motors, dock</text>
+        </g>
+        <g transform="translate(290,30)">
+          <rect x="0" y="0" width="60" height="34" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="12" cy="17" r="2.2"/><circle cx="26" cy="17" r="2.2"/>
+          <circle cx="40" cy="17" r="2.2"/><circle cx="54" cy="17" r="2.2" opacity=".25"/>
+          <text x="30" y="56" text-anchor="middle" font-weight="600">1.50 mm</text>
+          <text x="30" y="72" text-anchor="middle" opacity=".7">JST ZH</text>
+          <text x="30" y="92" text-anchor="middle" font-size="10" opacity=".6">sensors</text>
+        </g>
+        <g transform="translate(406,30)">
+          <rect x="0" y="0" width="52" height="34" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="11" cy="17" r="2"/><circle cx="23" cy="17" r="2"/>
+          <circle cx="35" cy="17" r="2"/><circle cx="47" cy="17" r="2" opacity=".25"/>
+          <text x="26" y="56" text-anchor="middle" font-weight="600">1.25 mm</text>
+          <text x="26" y="72" text-anchor="middle" opacity=".7">GH / PicoBlade</text>
+          <text x="26" y="92" text-anchor="middle" font-size="10" opacity=".6">button panel</text>
+        </g>
+        <g transform="translate(522,30)">
+          <rect x="0" y="0" width="44" height="34" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="9" cy="17" r="1.7"/><circle cx="19" cy="17" r="1.7"/>
+          <circle cx="29" cy="17" r="1.7"/><circle cx="39" cy="17" r="1.7" opacity=".25"/>
+          <text x="22" y="56" text-anchor="middle" font-weight="600">1.00 mm</text>
+          <text x="22" y="72" text-anchor="middle" opacity=".7">JST SH</text>
+          <text x="22" y="92" text-anchor="middle" font-size="10" opacity=".6">fine harness</text>
+        </g>
+        <text x="612" y="47" font-size="11" opacity=".75">measure across</text>
+        <text x="612" y="62" font-size="11" opacity=".75">4 pins, divide</text>
+        <text x="612" y="77" font-size="11" opacity=".75">by 3</text>
+        <text x="24" y="150" font-size="10.5" opacity=".65">Drawn to relative scale. Pin 1 is the squared corner on most housings.</text>
+      </g>
+    </svg>
+    <figcaption>Pitch is the only reliable identifier. A 4-pin ZH and a 4-pin GH look
+    identical in a photograph and will not mate.</figcaption>
+  </figure>
+
+  <p>Record every connector in <code>hardware/signal-map.md</code> as you go. The big win
+  here: <b>you identify wires at the device end, not on the PCB.</b> Turn the left wheel
+  and watch which pair of wires wiggles a meter. That removes nearly all the net-tracing.</p>
+</section>
+
+<!-- ============================ PHASE 3 ============================ -->
+<section class="phase" id="p3">
+  <div class="phase-head"><span class="num">03</span><h2>Build pass-through pigtails</h2></div>
+  <p class="meta">Crimper &middot; an evening</p>
+
+  <p>For each device, make one short lead: a <b>male plug</b> that goes into your carrier,
+  and a <b>female socket</b> that accepts the robot's original harness. Never cut the
+  robot's own wires.</p>
+
+  <ul class="plain">
+    <li>Ratcheting crimper &mdash; IWISS SN-01BM or SN-2549, around &euro;20. Pliers and
+    solder will fail in a machine that vibrates.</li>
+    <li>Label both ends with heatshrink and a marker <i>as you make each one</i>. You will
+    not remember which 4-pin ZH was the front-left cliff sensor.</li>
+    <li>Keep the leads short. Coiled slack inside the shell catches on the dustbin rail.</li>
+  </ul>
+
+  <p>Now the four soldered wires from phase 1. Preference order for where to land them:
+  <b>test points</b> (this board has TP1&ndash;TP83, bare tinned pads meant for probing),
+  then component pads, then connector pads, and MCU pins only as a last resort.</p>
+
+  <div class="note warn">
+    <span class="label">Strain relief is not optional</span>
+    <p>Use 30&nbsp;AWG Kynar wire-wrap wire, liquid no-clean flux, a 0.4&nbsp;mm chisel
+    tip. Then put a dab of hot glue over each joint about 5&nbsp;mm along the wire,
+    <i>at the time you make it</i>. This machine drives into furniture for a living; an
+    unsupported 30&nbsp;AWG wire on a test point will work-harden and take the pad with
+    it when it goes.</p>
+  </div>
+</section>
+
+<!-- ============================ PHASE 4 ============================ -->
+<section class="phase" id="p4">
+  <div class="phase-head"><span class="num">04</span><h2>Build the carrier board</h2></div>
+  <p class="meta">Protoboard &middot; a weekend</p>
+
+  <p>You are no longer using the mainboard's H-bridges, so you supply the drivers. The
+  V55 Pro's motors are small and nothing here is exotic. Drive motors need to reverse;
+  the fan and brushes only ever run one way, so they get a single FET each.</p>
+
+  <figure>
+    <svg viewBox="0 0 720 284" role="img" aria-label="Left: a TB6612 dual H-bridge takes PWM and two direction inputs per channel from the ESP32 and drives a reversible drive motor, with motor supply from the battery. Right: a logic-level N-channel MOSFET switches the fan to ground, with a Schottky flyback diode across the motor.">
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">
+        <!-- TB6612 -->
+        <text x="20" y="20" font-size="12.5" font-weight="600">Drive motors &mdash; reversible</text>
+        <g transform="translate(0,16)">
+        <rect x="104" y="46" width="110" height="128" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="159" y="104" text-anchor="middle" font-size="11.5" font-weight="600">TB6612</text>
+        <text x="159" y="121" text-anchor="middle" font-size="10" opacity=".7">dual H-bridge</text>
+        <line x1="40" y1="64" x2="102" y2="64" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="38" y="61" text-anchor="end" font-size="10">PWMA</text>
+        <line x1="40" y1="88" x2="102" y2="88" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="38" y="85" text-anchor="end" font-size="10">AIN1</text>
+        <line x1="40" y1="112" x2="102" y2="112" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="38" y="109" text-anchor="end" font-size="10">AIN2</text>
+        <line x1="40" y1="136" x2="102" y2="136" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="38" y="133" text-anchor="end" font-size="10">STBY</text>
+        <text x="20" y="162" font-size="10" fill="#0d6354">from ESP32</text>
+        <line x1="159" y1="46" x2="159" y2="28" stroke="currentColor" stroke-width="1.6"/>
+        <text x="159" y="22" text-anchor="middle" font-size="10">VM &larr; battery</text>
+        <line x1="214" y1="94" x2="252" y2="94" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="214" y1="126" x2="252" y2="126" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="272" cy="110" r="20" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="272" y="115" text-anchor="middle" font-size="12">M</text>
+        <line x1="252" y1="94" x2="252" y2="126" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="252" y1="110" x2="252" y2="110" stroke="currentColor"/>
+        <text x="272" y="156" text-anchor="middle" font-size="10">wheel</text>
+        <text x="20" y="196" font-size="10.5" opacity=".7">One chip covers both wheels.</text>
+        <text x="20" y="212" font-size="10.5" opacity=".7">1.2 A continuous, 3.2 A peak.</text>
+        </g>
+
+        <!-- divider -->
+        <line x1="356" y1="10" x2="356" y2="252" stroke="currentColor" stroke-width="1" opacity=".3" stroke-dasharray="4 4"/>
+
+        <!-- FET -->
+        <text x="392" y="20" font-size="12.5" font-weight="600">Fan and brushes &mdash; one way</text>
+        <line x1="520" y1="36" x2="520" y2="56" stroke="currentColor" stroke-width="1.6"/>
+        <text x="520" y="30" text-anchor="middle" font-size="10">+V battery</text>
+        <circle cx="520" cy="78" r="21" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="520" y="83" text-anchor="middle" font-size="12">M</text>
+        <text x="556" y="82" font-size="10">fan</text>
+        <!-- flyback -->
+        <line x1="596" y1="56" x2="596" y2="100" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="520" y1="56" x2="596" y2="56" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="520" y1="100" x2="596" y2="100" stroke="currentColor" stroke-width="1.5"/>
+        <polygon points="588,84 604,84 596,72" fill="none" stroke="#9c5420" stroke-width="1.6"/>
+        <line x1="588" y1="72" x2="604" y2="72" stroke="#9c5420" stroke-width="1.8"/>
+        <text x="616" y="82" font-size="10" fill="#9c5420">SS34</text>
+        <text x="616" y="96" font-size="9.5" fill="#9c5420" opacity=".85">flyback</text>
+        <line x1="520" y1="99" x2="520" y2="124" stroke="currentColor" stroke-width="1.6"/>
+        <!-- mosfet symbol -->
+        <line x1="498" y1="132" x2="498" y2="176" stroke="currentColor" stroke-width="1.8"/>
+        <line x1="506" y1="134" x2="506" y2="148" stroke="currentColor" stroke-width="2.4"/>
+        <line x1="506" y1="152" x2="506" y2="160" stroke="currentColor" stroke-width="2.4"/>
+        <line x1="506" y1="164" x2="506" y2="178" stroke="currentColor" stroke-width="2.4"/>
+        <line x1="506" y1="141" x2="520" y2="141" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="506" y1="171" x2="520" y2="171" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="520" y1="124" x2="520" y2="141" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="520" y1="171" x2="520" y2="196" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="504" y1="196" x2="536" y2="196" stroke="currentColor" stroke-width="2"/>
+        <line x1="510" y1="202" x2="530" y2="202" stroke="currentColor" stroke-width="2"/>
+        <line x1="516" y1="208" x2="524" y2="208" stroke="currentColor" stroke-width="2"/>
+        <line x1="412" y1="154" x2="462" y2="154" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="410" y="151" text-anchor="end" font-size="10" fill="#0d6354">GPIO</text>
+        <rect x="462" y="146" width="34" height="16" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <text x="479" y="140" text-anchor="middle" font-size="9.5">1k</text>
+        <text x="396" y="232" font-size="10.5" opacity=".7">Logic-level part: IRLZ44N or IRLB8721.</text>
+        <text x="396" y="248" font-size="10.5" opacity=".7">The diode is not optional.</text>
+      </g>
+    </svg>
+    <figcaption>Switching an inductive load without a flyback diode puts a few hundred
+    volts across the FET every time it turns off. It will survive this for a while, which
+    is what makes the mistake hard to find.</figcaption>
+  </figure>
+
+  <div class="note">
+    <span class="label">Measure first</span>
+    <p>Pick parts against each motor's <b>stall</b> current, not its running current.
+    Clamp meter, or a 1&nbsp;&Omega; shunt and a scope. Stall is what kills drivers, and a
+    brush jammed on a sock stalls for as long as you let it.</p>
+  </div>
+
+  <div class="tw">
+  <table>
+    <thead><tr><th>Load</th><th>Part</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>2 &times; drive motor</td><td class="mono">TB6612FNG</td><td>One chip, both wheels. Needs <code>STBY</code> high.</td></tr>
+      <tr><td>Fan</td><td class="mono">IRLZ44N + SS34</td><td>~1&ndash;1.5 A. Logic level, not a standard IRF540.</td></tr>
+      <tr><td>Main brush</td><td class="mono">IRLZ44N + SS34</td><td>Use a spare H-bridge channel if you want reverse-to-unjam.</td></tr>
+      <tr><td>Side brush</td><td class="mono">IRLZ44N + SS34</td><td>~0.2 A.</td></tr>
+      <tr><td>Switches</td><td class="mono">&mdash;</td><td>Straight to GPIO, <code>INPUT_PULLUP</code>. No parts.</td></tr>
+      <tr><td>Dock IR</td><td class="mono">&mdash;</td><td>Already 3-pin modules. VCC/GND/OUT to a GPIO.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>Build it on protoboard with the ESP32 on <b>female headers</b>, not soldered down.
+  You will kill at least one module.</p>
+</section>
+
+<!-- ============================ PHASE 5 ============================ -->
+<section class="phase" id="p5">
+  <div class="phase-head"><span class="num">05</span><h2>Sensor bias</h2></div>
+  <p class="meta">Two resistors per sensor &middot; half a day</p>
+
+  <p>Cliff sensors and optical encoders are an infrared LED facing a phototransistor. The
+  mainboard was biasing them; now you are. Two resistors each &mdash; but wire the emitter
+  LED to a <b>GPIO</b>, not to the 3.3&nbsp;V rail, and you get something the stock
+  firmware probably never had.</p>
+
+  <figure>
+    <svg viewBox="0 0 720 292" role="img" aria-label="An infrared emitter LED driven from a GPIO through 150 ohms, facing a phototransistor whose emitter feeds an ADC pin through a 22 kilohm pulldown. A timing sequence shows a reading taken with the LED off, a second with it on, and the floor signal taken as the difference.">
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">
+        <text x="20" y="20" font-size="12.5" font-weight="600">Reflective sensor, biased from a GPIO</text>
+        <g transform="translate(0,16)">
+        <!-- emitter -->
+        <line x1="36" y1="66" x2="78" y2="66" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="34" y="63" text-anchor="end" font-size="10" fill="#0d6354">GPIO</text>
+        <rect x="78" y="58" width="34" height="16" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <text x="95" y="52" text-anchor="middle" font-size="9.5">150R</text>
+        <line x1="112" y1="66" x2="140" y2="66" stroke="currentColor" stroke-width="1.6"/>
+        <polygon points="140,56 140,76 156,66" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="156" y1="56" x2="156" y2="76" stroke="currentColor" stroke-width="1.8"/>
+        <line x1="162" y1="54" x2="172" y2="46" stroke="currentColor" stroke-width="1.2"/>
+        <line x1="164" y1="62" x2="174" y2="54" stroke="currentColor" stroke-width="1.2"/>
+        <line x1="156" y1="66" x2="180" y2="66" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="168" y1="66" x2="168" y2="92" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="154" y1="92" x2="182" y2="92" stroke="currentColor" stroke-width="2"/>
+        <line x1="159" y1="97" x2="177" y2="97" stroke="currentColor" stroke-width="2"/>
+        <text x="196" y="70" font-size="10">IR emitter</text>
+        <!-- floor -->
+        <line x1="40" y1="150" x2="320" y2="150" stroke="currentColor" stroke-width="2" opacity=".55"/>
+        <text x="40" y="168" font-size="10" opacity=".65">floor &mdash; reflects, or doesn't</text>
+        <path d="M168 100 L190 146" stroke="#9c5420" stroke-width="1.3" stroke-dasharray="3 3"/>
+        <path d="M196 146 L246 100" stroke="#9c5420" stroke-width="1.3" stroke-dasharray="3 3"/>
+        <!-- receiver -->
+        <line x1="256" y1="30" x2="256" y2="52" stroke="currentColor" stroke-width="1.6"/>
+        <text x="256" y="24" text-anchor="middle" font-size="10">3V3</text>
+        <circle cx="256" cy="70" r="17" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="248" y1="60" x2="248" y2="80" stroke="currentColor" stroke-width="2.2"/>
+        <line x1="248" y1="65" x2="264" y2="57" stroke="currentColor" stroke-width="1.4"/>
+        <line x1="248" y1="75" x2="264" y2="83" stroke="currentColor" stroke-width="1.4"/>
+        <line x1="256" y1="53" x2="256" y2="57" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="256" y1="83" x2="256" y2="104" stroke="currentColor" stroke-width="1.6"/>
+        <text x="282" y="68" font-size="10">photo-</text>
+        <text x="282" y="81" font-size="10">transistor</text>
+        <circle cx="256" cy="104" r="2.6" fill="currentColor"/>
+        <line x1="256" y1="104" x2="330" y2="104" stroke="#0d6354" stroke-width="1.6" marker-end="url(#arA)"/>
+        <text x="338" y="107" font-size="10" fill="#0d6354">ADC</text>
+        <rect x="248" y="124" width="16" height="34" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <text x="228" y="145" text-anchor="middle" font-size="9.5">22k</text>
+        <line x1="256" y1="104" x2="256" y2="124" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="256" y1="158" x2="256" y2="176" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="242" y1="176" x2="270" y2="176" stroke="currentColor" stroke-width="2"/>
+        <line x1="247" y1="181" x2="265" y2="181" stroke="currentColor" stroke-width="2"/>
+        </g>
+
+        <!-- divider -->
+        <line x1="400" y1="10" x2="400" y2="262" stroke="currentColor" stroke-width="1" opacity=".3" stroke-dasharray="4 4"/>
+
+        <!-- timing -->
+        <text x="428" y="20" font-size="12.5" font-weight="600">Why the GPIO matters</text>
+        <text x="428" y="44" font-size="11" opacity=".8">LED off &rarr; read A</text>
+        <line x1="428" y1="56" x2="560" y2="56" stroke="currentColor" stroke-width="1.5"/>
+        <text x="572" y="60" font-size="10" opacity=".75">ambient only</text>
+        <text x="428" y="78" font-size="11" opacity=".8">LED on &rarr; read B</text>
+        <line x1="428" y1="104" x2="560" y2="104" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="428" y1="104" x2="428" y2="86" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="560" y1="104" x2="560" y2="86" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="428" y1="86" x2="560" y2="86" stroke="currentColor" stroke-width="1.5"/>
+        <text x="572" y="98" font-size="10" opacity=".75">ambient + floor</text>
+        <rect x="428" y="130" width="212" height="44" rx="3" fill="none" stroke="#0d6354" stroke-width="2"/>
+        <text x="534" y="150" text-anchor="middle" font-size="12" fill="#0d6354" font-weight="600">floor = B &minus; A</text>
+        <text x="534" y="166" text-anchor="middle" font-size="10" fill="#0d6354">sunlight cancels out</text>
+        <text x="428" y="206" font-size="10.5" opacity=".72">Tie the LED to 3V3 and a sunbeam</text>
+        <text x="428" y="221" font-size="10.5" opacity=".72">across the floor reads the same as</text>
+        <text x="428" y="236" font-size="10.5" opacity=".72">a bright floor &mdash; so the robot</text>
+        <text x="428" y="251" font-size="10.5" opacity=".72">drives into the sunbeam, not the step.</text>
+      </g>
+    </svg>
+    <figcaption>Taking two readings and subtracting costs one GPIO and about 200&nbsp;&micro;s,
+    and converts a sensor that can be fooled by daylight into one that cannot.</figcaption>
+  </figure>
+
+  <div class="note stop">
+    <span class="label">Calibrate over the darkest floor you own</span>
+    <p>Log the reading over your lightest floor <i>and</i> over the darkest rug or mat in
+    the house, then set the threshold with real margin below the darkest. A black mat
+    reflects about as little as a void does. Get this wrong in one direction and the robot
+    refuses to cross a doormat; get it wrong in the other and it goes down the stairs.</p>
+  </div>
+</section>
+
+<!-- ============================ PHASE 6 ============================ -->
+<section class="phase" id="p6">
+  <div class="phase-head"><span class="num">06</span><h2>Power and ground</h2></div>
+  <p class="meta">1 hour</p>
+
+  <ul class="plain">
+    <li>Take the mainboard's <b>5&nbsp;V</b> rail into the ESP32's <code>VIN</code>, if it
+    can spare 300&nbsp;mA peaks. Otherwise take the battery through an MP1584 set to
+    5.0&nbsp;V &mdash; adjust it on the bench before connecting it, they ship at ~12&nbsp;V.</li>
+    <li><b>Never the board's 3.3&nbsp;V LDO.</b> Wi-Fi transmit bursts will brown out
+    whatever else is on it.</li>
+    <li><b>One star ground.</b> A single 26&nbsp;AWG-or-better wire from mainboard ground
+    to your carrier's ground pour, everything else hanging off that. Motor return currents
+    sharing a thin signal ground is what makes cliff readings twitch.</li>
+    <li>470&nbsp;&micro;F electrolytic and 100&nbsp;nF ceramic at the carrier's supply pins.</li>
+    <li>Battery sense: 100&nbsp;k&Omega; / 20&nbsp;k&Omega; divider, 16.8&nbsp;V full scale
+    &rarr; 2.80&nbsp;V. Use an ADS1115, not the ESP32's own ADC, if you want the percentage
+    to hold still.</li>
+  </ul>
+</section>
+
+<!-- ============================ PHASE 7 ============================ -->
+<section class="phase" id="p7">
+  <div class="phase-head"><span class="num">07</span><h2>Firmware bring-up</h2></div>
+  <p class="meta">Wheels off the ground &middot; several evenings</p>
+
+  <p>The control loop runs at 100&nbsp;Hz pinned to core 1 and never touches the network.
+  Wi-Fi, MQTT and OTA live on core 0 and may block as much as they like. A watchdog cuts
+  the motors if the control loop stops servicing them.</p>
+
+  <figure>
+    <svg viewBox="0 0 740 316" role="img" aria-label="Control loop state chart. Idle goes to Cleaning on start. A bump or cliff moves Cleaning to Back up, then Turn after 700 milliseconds, then back to Cleaning. Battery at or below 20 percent moves Cleaning to Docking, and live charge contacts move Docking to Charging. No encoder movement for 3 seconds moves to Stuck, and a wheel drop returns any state to Idle.">
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">
+        <rect x="24" y="126" width="104" height="44" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="76" y="153" text-anchor="middle" font-size="12">Idle</text>
+
+        <rect x="214" y="126" width="116" height="44" rx="6" fill="none" stroke="#0d6354" stroke-width="2"/>
+        <text x="272" y="153" text-anchor="middle" font-size="12" fill="#0d6354">Cleaning</text>
+
+        <rect x="214" y="24" width="116" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="272" y="49" text-anchor="middle" font-size="11.5">Back up</text>
+        <rect x="406" y="24" width="104" height="40" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="458" y="49" text-anchor="middle" font-size="11.5">Turn</text>
+
+        <rect x="416" y="126" width="110" height="44" rx="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <text x="471" y="153" text-anchor="middle" font-size="12">Docking</text>
+        <rect x="602" y="126" width="112" height="44" rx="6" fill="none" stroke="#0d6354" stroke-width="2"/>
+        <text x="658" y="153" text-anchor="middle" font-size="12" fill="#0d6354">Charging</text>
+
+        <rect x="214" y="246" width="116" height="42" rx="6" fill="none" stroke="#a01d1d" stroke-width="1.8"/>
+        <text x="272" y="272" text-anchor="middle" font-size="11.5" fill="#a01d1d">Stuck</text>
+
+        <!-- idle -> cleaning -->
+        <line x1="128" y1="148" x2="212" y2="148" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="170" y="140" text-anchor="middle" font-size="10">start</text>
+        <!-- cleaning -> backup -->
+        <line x1="256" y1="126" x2="256" y2="66" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="190" y="98" font-size="10">bump</text>
+        <text x="190" y="111" font-size="10">or cliff</text>
+        <!-- backup -> turn -->
+        <line x1="330" y1="44" x2="404" y2="44" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="367" y="36" text-anchor="middle" font-size="10">700 ms</text>
+        <!-- turn -> cleaning -->
+        <path d="M458 64 L458 96 L300 96 L300 124" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="382" y="110" text-anchor="middle" font-size="10">resume</text>
+        <!-- cleaning -> docking -->
+        <line x1="330" y1="148" x2="414" y2="148" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="372" y="140" text-anchor="middle" font-size="10">&le; 20%</text>
+        <!-- docking -> charging -->
+        <line x1="526" y1="148" x2="600" y2="148" stroke="#0d6354" stroke-width="1.8" marker-end="url(#arA)"/>
+        <text x="563" y="140" text-anchor="middle" font-size="10" fill="#0d6354">contacts</text>
+        <!-- cleaning -> stuck -->
+        <line x1="272" y1="170" x2="272" y2="244" stroke="#a01d1d" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="284" y="200" font-size="10" fill="#a01d1d">no encoder</text>
+        <text x="284" y="213" font-size="10" fill="#a01d1d">counts, 3 s</text>
+        <!-- wheel drop -->
+        <path d="M214 268 L76 268 L76 172" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+        <text x="90" y="222" font-size="10">wheel drop,</text>
+        <text x="90" y="235" font-size="10">from anywhere</text>
+        <!-- charging -> idle -->
+      </g>
+    </svg>
+    <figcaption>Cliff, wheel drop and live charge contacts are evaluated before any state
+    logic, every loop, so they can interrupt whatever the robot thought it was doing.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>NRST only.</b> Nothing else connected. Confirm phase 1 still behaves.</li>
+    <li>Power and ground. The ESP32 boots and holds Wi-Fi while the robot sits in reset.</li>
+    <li>One drive motor. <b>Robot on a box, wheels in the air.</b> Forward, reverse, stop.</li>
+    <li>One cliff sensor. Log raw ADC across every floor in the house.</li>
+    <li>Everything else, one device at a time, testing after each.</li>
+    <li>Floor last. Stairs much later, and only after an hour of the cliff sensors being
+    right every single time.</li>
+  </ol>
+
+  <div class="note">
+    <span class="label">Test the logic on your laptop</span>
+    <p>The decision logic in <code>behaviour.cpp</code> has no Arduino headers &mdash; it
+    takes a <code>Sensors</code> struct and returns an <code>Actuators</code> struct, so
+    <code>make test</code> runs the whole state chart on a PC in a second. Reproduce
+    &ldquo;why did it drive off the step&rdquo; as a test case rather than as a reflash.
+    Writing those tests already caught one real bug: the stuck-detection clock was never
+    initialised, so it could never fire.</p>
+  </div>
+</section>
+
+<!-- ============================ PHASE 8 ============================ -->
+<section class="phase" id="p8">
+  <div class="phase-head"><span class="num">08</span><h2>Docking</h2></div>
+  <p class="meta">The hard part &middot; budget half the project</p>
+
+  <p>Everything above is tractable. This is where conversions stall, so decide early how
+  much it matters to you. If &ldquo;cleans on a schedule and charges itself&rdquo; is the
+  whole point, docking <i>is</i> the project.</p>
+
+  <figure>
+    <svg viewBox="0 0 700 304" role="img" aria-label="The dock emits a left lobe, a right lobe and a narrow centre beam. The robot carries left, centre and right infrared receivers, and steers to balance them. A grid shows which beams are visible at various distances and offsets, which must be mapped by hand.">
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="currentColor">
+        <!-- dock -->
+        <rect x="312" y="18" width="76" height="26" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <text x="350" y="36" text-anchor="middle" font-size="11.5" font-weight="600">dock</text>
+        <!-- lobes -->
+        <path d="M338 44 L190 240 L330 240 Z" fill="none" stroke="#9c5420" stroke-width="1.4" stroke-dasharray="5 4"/>
+        <path d="M362 44 L510 240 L370 240 Z" fill="none" stroke="#9c5420" stroke-width="1.4" stroke-dasharray="5 4"/>
+        <path d="M344 44 L336 252 L364 252 L356 44 Z" fill="none" stroke="#0d6354" stroke-width="1.6"/>
+        <text x="214" y="150" font-size="10.5" fill="#9c5420">left lobe</text>
+        <text x="470" y="150" font-size="10.5" fill="#9c5420">right lobe</text>
+        <line x1="368" y1="112" x2="398" y2="112" stroke="#0d6354" stroke-width="1.2"/>
+        <text x="404" y="109" font-size="10" fill="#0d6354">centre</text>
+        <text x="404" y="122" font-size="10" fill="#0d6354">beam</text>
+        <!-- grid -->
+        <g opacity=".3" stroke="currentColor" stroke-width="1">
+          <line x1="150" y1="100" x2="550" y2="100"/>
+          <line x1="150" y1="160" x2="550" y2="160"/>
+          <line x1="150" y1="220" x2="550" y2="220"/>
+        </g>
+        <text x="142" y="104" text-anchor="end" font-size="9.5" opacity=".65">2 m</text>
+        <text x="142" y="164" text-anchor="end" font-size="9.5" opacity=".65">1 m</text>
+        <text x="142" y="224" text-anchor="end" font-size="9.5" opacity=".65">0.5 m</text>
+        <!-- robot -->
+        <circle cx="430" cy="262" r="26" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="414" cy="245" r="3" fill="#0d6354"/>
+        <circle cx="430" cy="239" r="3" fill="#0d6354"/>
+        <circle cx="446" cy="245" r="3" fill="#0d6354"/>
+        <text x="430" y="266" text-anchor="middle" font-size="9.5">robot</text>
+        <text x="466" y="294" font-size="10" fill="#0d6354">L C R receivers</text>
+        <path d="M430 236 L404 204" fill="none" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <text x="372" y="200" font-size="10">steers to</text>
+        <text x="372" y="213" font-size="10">balance them</text>
+        <!-- legend -->
+        <text x="24" y="276" font-size="10.5" opacity=".7">Capture each beam's code with the IR sniffer, then mark the</text>
+        <text x="24" y="291" font-size="10.5" opacity=".7">floor in a grid and record what is visible where. By hand.</text>
+      </g>
+    </svg>
+    <figcaption>The geometry drawn here is the usual arrangement, not measured from your
+    dock. Mapping the real field is the work; the homing logic that follows is almost
+    trivial by comparison.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li>Point the IR sniffer at the dock from many angles and distances. Look for short
+    repeating codes that <b>differ between the left and right halves</b> of the field.</li>
+    <li>Mark the floor in a grid and record which receivers see which beams where.</li>
+    <li>Homing: rotate until any beacon appears &rarr; turn toward centre &rarr; drive
+    forward keeping it centred &rarr; stop when the contacts show voltage &rarr; confirm
+    current is actually flowing.</li>
+    <li>Expect to need several attempts per docking, and write the retry loop before you
+    need it.</li>
+  </ol>
+
+  <div class="note warn">
+    <span class="label">If docking defeats you</span>
+    <p>Dock manually, or stop at phase 7 and keep the keypad-injection build
+    (<code>esphome/robovac.yaml</code>) which leaves the stock firmware doing the docking.
+    Because of NRST you can still make that choice after building everything else.</p>
+  </div>
+</section>
+
+<footer>
+  <p>Full notes, worksheets and firmware:
+  <code>robovac-esp32/</code> on branch <code>claude/laughing-fermat-x7zhpk</code>.
+  Signal worksheet in <code>hardware/signal-map.md</code>; wiring detail in
+  <code>docs/08-physical-connection.md</code>; firmware skeleton and host tests in
+  <code>firmware/</code>.</p>
+  <p>Pin numbers for the STM32F091V LQFP100 come from the KiCad symbol library, not from
+  ST's datasheet, which this machine could not reach. Buzz them before you trust them.</p>
+</footer>
+
+</div>
+</body>
+</html>
