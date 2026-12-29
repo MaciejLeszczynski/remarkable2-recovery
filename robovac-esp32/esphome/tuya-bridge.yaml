@@ -1,0 +1,138 @@
+# ======================================================================
+#  Path A — the ESP32 *is* the Wi-Fi module
+#
+#  Use this only if tools/serial_probe.py --tuya got a 55 AA reply.
+#  See docs/05-find-a-uart-module-header.md
+#
+#  First boot: flash this almost-empty config and read the logs. The
+#  `tuya` component enumerates every datapoint the MCU exposes. Then
+#  press the vacuum's buttons and watch which datapoint changes, and
+#  fill in the switch/select/sensor blocks at the bottom.
+# ======================================================================
+
+substitutions:
+  name: robovac
+  friendly: Robot Vacuum
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+  # UART0 stays free for USB logging because the MCU link is on UART1.
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 15min
+  ap:
+    ssid: "${name}-setup"
+
+captive_portal:
+
+# ----------------------------------------------------------------------
+# Link to the vacuum's MCU
+#   ESP32 RX16 <- MCU TX      ESP32 TX17 -> MCU RX      GND <-> GND
+#   Baud is whatever serial_probe.py found (9600 for most, some 115200).
+# ----------------------------------------------------------------------
+uart:
+  id: mcu_uart
+  rx_pin: GPIO16
+  tx_pin: GPIO17
+  baud_rate: 9600
+
+tuya:
+  id: vac_mcu
+  uart_id: mcu_uart
+  # Some MCUs ask the module to drop Wi-Fi credentials when you hold a
+  # button. Leaving this out makes ESPHome fake a "connected" state
+  # instead, which is what you want on a permanently-configured device.
+  #
+  # wifi_reset:
+  #   ...
+  #
+  # If a datapoint spams or reports nonsense, silence it:
+  # ignore_mcu_update_on_datapoints: [ 15 ]
+
+time:
+  # Many Tuya MCUs ask the module for wall-clock time (cmd 0x1C) and sulk
+  # until they get it. Give them a source.
+  - platform: homeassistant
+    id: ha_time
+
+# ======================================================================
+#  AFTER the first boot, map what you saw in the logs.
+#  The datapoint IDs below are EXAMPLES from other Tuya vacuums —
+#  yours will differ. Delete what doesn't apply.
+# ======================================================================
+
+# sensor:
+#   - platform: tuya
+#     name: "Battery"
+#     sensor_datapoint: 6          # often 6, sometimes 104
+#     unit_of_measurement: "%"
+#     device_class: battery
+#     accuracy_decimals: 0
+#
+#   - platform: tuya
+#     name: "Clean area"
+#     sensor_datapoint: 16
+#     unit_of_measurement: "m²"
+#
+#   - platform: tuya
+#     name: "Clean time"
+#     sensor_datapoint: 17
+#     unit_of_measurement: "min"
+
+# switch:
+#   - platform: tuya
+#     name: "Clean"
+#     switch_datapoint: 1          # bool: start/stop
+#
+#   - platform: tuya
+#     name: "Return to dock"
+#     switch_datapoint: 101
+
+# select:
+#   - platform: tuya
+#     name: "Mode"
+#     enum_datapoint: 3
+#     optimistic: true
+#     options:
+#       0: standby
+#       1: auto
+#       2: spot
+#       3: edge
+#       4: single room
+#
+#   - platform: tuya
+#     name: "Fan speed"
+#     enum_datapoint: 102
+#     optimistic: true
+#     options:
+#       0: quiet
+#       1: normal
+#       2: strong
+
+# text_sensor:
+#   - platform: tuya
+#     name: "Status"
+#     sensor_datapoint: 15         # usually the state enum as a string
+#
+#   - platform: tuya
+#     name: "Error"
+#     sensor_datapoint: 18

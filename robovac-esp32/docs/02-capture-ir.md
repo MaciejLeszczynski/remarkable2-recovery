@@ -47,12 +47,21 @@ Three options, best first:
 3. **Give up on IR and do keypad injection instead** — see
    `03-keypad-injection.md`. This is the realistic fallback.
 
+Before any of that, check `05-find-a-uart-module-header.md` — if the board has
+a Tuya/Wi-Fi module header you don't need IR or the remote at all.
+
 Do **not** try to brute-force the code space. Even restricted to NEC that's 2^32
 frames; you'd be transmitting for years.
 
+## Keep the raw timings
+
+For **wired injection** (`06-wired-ir-injection.md`) you need the raw arrays,
+not the decoded protocol: the wire carries the demodulated envelope, which is
+exactly what a raw capture is. Record the decoded NEC/RC5 values too — they're
+good documentation and they let you fall back to an optical LED later.
+
 ## Verify before you install anything
 
-Put the ESP32 on the bench with just an IR LED (220 Ω from a GPIO, cathode to
-GND — at point-blank range a driver transistor is unnecessary), flash
-`esphome/robovac.yaml`, aim the LED at the robot from ~10 cm, and press the HA
-buttons. Every command must work **before** the ESP32 goes inside the shell.
+Bench-test the full chain — ESP32, FET, a spare IR receiver standing in for the
+robot's — and confirm the envelope you inject matches the envelope you captured.
+Every command must work **before** the ESP32 goes inside the shell.

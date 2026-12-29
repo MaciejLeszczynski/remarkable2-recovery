@@ -1,34 +1,27 @@
 # ======================================================================
-#  Robot vacuum bridge — ESP32 inside the robot
-#  Commands  : IR LED aimed at the robot's own IR receiver
-#  Telemetry : battery voltage, dock/charge contacts, motor activity
+#  Path B — wired IR injection + physical telemetry
 #
-#  >>> REPLACE every 0x0000 / PLACEHOLDER below with codes captured
-#  >>> using ir-sniffer.yaml. See docs/02-capture-ir.md.
+#  Commands  : ESP32 -> N-FET -> the IR receiver's output line (wired,
+#              carrier-free envelope). See docs/06-wired-ir-injection.md
+#  Telemetry : battery voltage, dock contacts, motor activity.
+#
+#  Use this when there's no Tuya/Wi-Fi header (tuya-bridge.yaml) but you
+#  do have the remote's codes.
+#
+#  >>> REPLACE every PLACEHOLDER raw array with timings captured using
+#  >>> ir-sniffer.yaml. See docs/02-capture-ir.md.
 # ======================================================================
 
 substitutions:
   name: robovac
   friendly: Robot Vacuum
 
-  # ---- IR: fill these in from the sniffer log --------------------------
-  # These assume the remote decoded as NEC. If it decoded as something
-  # else (Samsung, RC5, JVC...) swap the transmit_nec actions for the
-  # matching transmit_* action. If nothing decoded, use the raw variants
-  # at the bottom of this file instead.
-  ir_address:   "0x0000"
-  ir_cmd_clean: "0x0000"
-  ir_cmd_stop:  "0x0000"
-  ir_cmd_dock:  "0x0000"
-  ir_cmd_spot:  "0x0000"
-  ir_cmd_max:   "0x0000"
-
   # ---- Pins -----------------------------------------------------------
-  pin_ir_tx:    GPIO4     # 220R -> IR LED anode, cathode to GND
-  pin_dock:     GPIO18    # PC817 collector, active low = charge voltage present
-  pin_motor:    GPIO19    # PC817 collector, active low = fan/brush energised
-  pin_sda:      GPIO21
-  pin_scl:      GPIO22
+  pin_ir_inject: GPIO4      # 100R -> gate of BSS138; drain on the IR net
+  pin_dock:      GPIO18     # PC817 collector, low = charge voltage present
+  pin_motor:     GPIO19     # PC817 collector, low = fan/brush energised
+  pin_sda:       GPIO21
+  pin_scl:       GPIO22
 
 esphome:
   name: ${name}
@@ -60,17 +53,26 @@ wifi:
 captive_portal:
 
 # ----------------------------------------------------------------------
-# IR transmitter
+# Transmitter
+#
+# WIRED MODE: the FET inverts (GPIO high = line low = IR mark), so the
+# pin is NOT inverted, and every transmit must use transmit_raw with
+# carrier_frequency: 0Hz. The receiver already demodulated the 38 kHz —
+# putting a carrier back on the wire makes the MCU's decoder fail.
+#
+# The protocol helpers (transmit_nec etc.) hard-code 38 kHz in their
+# encoders with no YAML override, so they cannot be used in wired mode.
 # ----------------------------------------------------------------------
 remote_transmitter:
-  pin: ${pin_ir_tx}
-  carrier_duty_percent: 50%
-  # If the sniffer showed a 36 kHz or 40 kHz carrier, set it per-action
-  # with `carrier_frequency:` inside the transmit_* block.
+  pin:
+    number: ${pin_ir_inject}
+    mode:
+      output: true
+  carrier_duty_percent: 100%
 
 # ----------------------------------------------------------------------
 # I2C + ADS1115 for battery voltage
-# (delete this block if you're using the ESP32's internal ADC instead)
+# (delete if you use the ESP32's internal ADC instead — see docs/04 §3)
 # ----------------------------------------------------------------------
 i2c:
   sda: ${pin_sda}
@@ -79,6 +81,14 @@ i2c:
 
 ads1115:
   - address: 0x48
+
+globals:
+  # Latched "I told it to go home", so HA can show 'returning' until the
+  # dock sensor confirms arrival.
+  - id: returning_flag
+    type: bool
+    restore_value: false
+    initial_value: "false"
 
 # ----------------------------------------------------------------------
 # Sensors
@@ -94,7 +104,7 @@ sensor:
     device_class: voltage
     accuracy_decimals: 2
     filters:
-      # 100k/20k divider -> multiply by 6. Trim this against a real meter.
+      # 100k/20k divider -> multiply by 6. Trim against a real meter.
       - multiply: 6.0
       - sliding_window_moving_average:
           window_size: 8
@@ -110,7 +120,7 @@ sensor:
   #   filters:
   #     - multiply: 6.0
   #     - calibrate_linear:
-  #         - 2.55 -> 15.30     # measured pairs: ADC reading -> true volts
+  #         - 2.55 -> 15.30     # measured pairs: raw volts -> true volts
   #         - 2.05 -> 12.40
 
   - platform: template
@@ -124,7 +134,8 @@ sensor:
     update_interval: 15s
     filters:
       # PLACEHOLDER CURVE — 4S Li-ion. Measure your own pack.
-      # If the pack is Ni-MH the shape is completely different.
+      # A 14.4 V Ni-MH pack (12 cells, common in 2019) is a completely
+      # different shape and these numbers will be badly wrong for it.
       - calibrate_linear:
           - 12.80 -> 0.0
           - 14.40 -> 40.0
@@ -168,7 +179,6 @@ binary_sensor:
       - delayed_off: 3s
 
 text_sensor:
-  # Single string HA's template vacuum reads for its state.
   - platform: template
     name: "Status"
     id: vac_status
@@ -176,29 +186,24 @@ text_sensor:
     lambda: |-
       // States HA's template vacuum understands:
       // cleaning / docked / paused / idle / returning / error
-      if (id(docked).state)     { id(returning_flag) = false; return {"docked"}; }
-      if (id(motor_on).state)   { return {"cleaning"}; }
-      if (id(returning_flag))   { return {"returning"}; }
+      if (id(docked).state)   { id(returning_flag) = false; return {"docked"}; }
+      if (id(motor_on).state) { return {"cleaning"}; }
+      if (id(returning_flag)) { return {"returning"}; }
       return {"idle"};
-
-# Latched "I told it to go home" flag, so HA can show 'returning'
-# until the dock sensor confirms arrival. Cleared above on docking.
-globals:
-  - id: returning_flag
-    type: bool
-    restore_value: false
-    initial_value: "false"
 
 # ----------------------------------------------------------------------
 # Commands
+#
+# Paste the raw arrays from `esphome logs ir-sniffer.yaml`. Positive
+# numbers are marks (line pulled low), negative are spaces.
 # ----------------------------------------------------------------------
 script:
   - id: send_clean
     then:
       - lambda: 'id(returning_flag) = false;'
-      - remote_transmitter.transmit_nec:
-          address: ${ir_address}
-          command: ${ir_cmd_clean}
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
           repeat:
             times: 3
             wait_time: 40ms
@@ -206,9 +211,9 @@ script:
   - id: send_stop
     then:
       - lambda: 'id(returning_flag) = false;'
-      - remote_transmitter.transmit_nec:
-          address: ${ir_address}
-          command: ${ir_cmd_stop}
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
           repeat:
             times: 3
             wait_time: 40ms
@@ -216,9 +221,27 @@ script:
   - id: send_dock
     then:
       - lambda: 'id(returning_flag) = true;'
-      - remote_transmitter.transmit_nec:
-          address: ${ir_address}
-          command: ${ir_cmd_dock}
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+  - id: send_spot
+    then:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
+          repeat:
+            times: 3
+            wait_time: 40ms
+
+  - id: send_max
+    then:
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 0Hz
+          code: [9000, -4500, 560, -560, 560, -1690]   # PLACEHOLDER
           repeat:
             times: 3
             wait_time: 40ms
@@ -246,23 +269,13 @@ button:
     name: "Spot clean"
     icon: mdi:target
     on_press:
-      - remote_transmitter.transmit_nec:
-          address: ${ir_address}
-          command: ${ir_cmd_spot}
-          repeat:
-            times: 3
-            wait_time: 40ms
+      - script.execute: send_spot
 
   - platform: template
     name: "Max power"
     icon: mdi:fan-speed-3
     on_press:
-      - remote_transmitter.transmit_nec:
-          address: ${ir_address}
-          command: ${ir_cmd_max}
-          repeat:
-            times: 3
-            wait_time: 40ms
+      - script.execute: send_max
 
   - platform: restart
     name: "Restart bridge"
@@ -272,16 +285,24 @@ button:
 #  OPTIONAL BLOCKS — uncomment as needed
 # ======================================================================
 
-# ---- Raw IR, when nothing decoded ------------------------------------
-# button:
-#   - platform: template
-#     name: "Clean (raw)"
-#     on_press:
-#       - remote_transmitter.transmit_raw:
-#           carrier_frequency: 38kHz
-#           code: [9000, -4500, 560, -560, 560, -1690, ...]
+# ---- Optical fallback (IR LED instead of a wired tap) -----------------
+# Swap the remote_transmitter block above for:
+#
+# remote_transmitter:
+#   pin: GPIO4            # 220R -> IR LED anode, cathode to GND
+#   carrier_duty_percent: 50%
+#
+# ...and then the protocol helpers DO work, because the carrier is
+# wanted again:
+#
+#   - remote_transmitter.transmit_nec:
+#       address: 0x1234
+#       command: 0x5678
+#       repeat:
+#         times: 3
+#         wait_time: 40ms
 
-# ---- UART telemetry, if J10 turned out to be serial -------------------
+# ---- UART telemetry, if J10 turned out to be a serial log -------------
 # uart:
 #   id: vac_uart
 #   rx_pin: GPIO16        # LISTEN ONLY: do not wire TX until you know
