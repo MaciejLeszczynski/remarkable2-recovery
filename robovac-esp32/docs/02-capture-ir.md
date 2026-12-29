@@ -38,9 +38,11 @@ Notes:
 
 Three options, best first:
 
-1. **Buy one.** Search the model number on the vacuum's underside plus
-   "remote"/"fernbedienung". Universal robot-vacuum remotes for the common
-   ODM platforms are €5–10. This is by far the cheapest route back to IR control.
+1. **Buy one.** Replacement IR remotes for the ILIFE/ZACO V5S / V5s Pro / V5x
+   family are sold on Amazon and eBay for roughly €10. The V5-series remotes
+   are widely cross-listed, but **confirm V55 Pro compatibility with the seller
+   before buying** — ILIFE's model naming is a swamp and I could not verify the
+   codeset is shared. This is by far the cheapest route back to IR control.
 2. **Pull the codes out of the firmware** — only possible if the SWD dump in
    `01-identify-j10.md` actually worked. Look for a table of 16/32-bit constants
    compared against a decoded value inside the EXTI/timer-capture ISR.

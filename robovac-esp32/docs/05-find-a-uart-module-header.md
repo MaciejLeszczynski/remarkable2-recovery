@@ -1,10 +1,18 @@
 # 05 — Look for a Wi-Fi-module header first (the jackpot)
 
-**Do this before anything else.** It takes 30 minutes and if it hits, you get
-full two-way control and complete telemetry over three soldered wires, with no
-IR, no protocol reversing and no guesswork.
+**Still worth 30 minutes**, but with the machine now identified as an
+**ILIFE V55 Pro**, expectations should be lower than when this was written.
 
-## Why this is likely
+ILIFE's published spec for the V55 Pro lists mechanical buttons and an LED
+display and makes no mention of Wi-Fi or an app, and ILIFE's app-controlled
+models (A7, A9s, V8s Plus) are different platforms. So a populated module
+header is unlikely.
+
+Do it anyway, because: it costs half an hour, the STM32F091VCT6 has **up to
+8 USARTs** (so spare ports are plentiful), and the payoff if it hits is
+everything. Just don't be disappointed — plan on `06-wired-ir-injection.md`.
+
+## Why it was worth checking
 
 This board is a 2019 Chinese ODM design with ~15 connectors and a
 ~100-pin MCU. Platforms like that are usually built once and sold in both a

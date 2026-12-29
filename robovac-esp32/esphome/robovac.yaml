@@ -133,14 +133,15 @@ sensor:
     lambda: 'return id(batt_v).state;'
     update_interval: 15s
     filters:
-      # PLACEHOLDER CURVE — 4S Li-ion. Measure your own pack.
-      # A 14.4 V Ni-MH pack (12 cells, common in 2019) is a completely
-      # different shape and these numbers will be badly wrong for it.
+      # ILIFE V55 Pro: 14.4-14.8 V Li-ion, 2600 mAh -> 4S pack.
+      # 16.8 V full, 14.8 V nominal, ~13.2 V empty. Starting point only:
+      # log the real voltage across one full discharge and refit.
       - calibrate_linear:
-          - 12.80 -> 0.0
-          - 14.40 -> 40.0
+          - 13.20 -> 0.0
+          - 14.40 -> 25.0
+          - 14.80 -> 45.0
           - 15.60 -> 75.0
-          - 16.60 -> 100.0
+          - 16.80 -> 100.0
       - clamp:
           min_value: 0
           max_value: 100
@@ -325,7 +326,7 @@ button:
 #     then:
 #       - if:
 #           condition:
-#             lambda: 'return id(batt_v).state < 12.4 && !id(docked).state;'
+#             lambda: 'return id(batt_v).state < 13.6 && !id(docked).state;'
 #           then:
 #             - logger.log: "Pack low and off-dock - sleeping to protect cells"
 #             - deep_sleep.enter: lvc_sleep

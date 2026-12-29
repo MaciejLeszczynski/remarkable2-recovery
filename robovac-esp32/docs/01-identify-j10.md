@@ -25,21 +25,36 @@ That alone usually tells you: `GND + 3V3 + one high + one low` = **SWD**.
 
 ## Step B — settle it by buzzing to the MCU pins
 
-This is definitive. **Only valid if the MCU is an STM32F103Vx-family LQFP100**
-(100 pins, 25 per side) — which is what the photos show, but confirm the part
-number first (see "Reading the chip marking" below).
+This is definitive. The part is an **STM32F091VCT6** — LQFP100, Cortex-**M0**,
+256 KB flash, 32 KB SRAM, no USB, up to 8 USARTs.
 
 LQFP100 pin numbering: pin 1 is the corner with the dimple, then **counting
 anti-clockwise** when viewed from the top.
 
-| Signal | STM32F103Vx LQFP100 pin |
+| Signal | STM32F091V LQFP100 pin |
 |---|---|
 | SWDIO (PA13) | **72** |
 | SWCLK (PA14) | **76** |
+| PA15 | **77** |
 | NRST | **14** |
 | USART1_TX (PA9) | **68** |
 | USART1_RX (PA10) | **69** |
-| BOOT0 | **94** |
+| USART2_TX (PA2) | **25** |
+| USART2_RX (PA3) | **26** |
+| BOOT0 (PF11) | **94** *(see caveat)* |
+
+> **Provenance.** These numbers were read out of the KiCad 7 symbol library's
+> `STM32F091V_B-C_Tx` (LQFP100) definition — `apt-get download kicad-symbols`,
+> then parse `MCU_ST_STM32F0.kicad_sym`. ST's own datasheet (DS10188) is on
+> `st.com`, which this session's network policy blocks, so they are **not**
+> datasheet-verified. They are consistent and almost certainly right, but buzz
+> twice before you trust them.
+>
+> **BOOT0 caveat:** the KiCad symbol names pin 94 only `PF11`. ST community
+> posts say BOOT0 is PF11 on the F091. Treat pin 94 as *probably* BOOT0 and
+> check the datasheet before relying on it. Note also that on STM32F0 the
+> `BOOT_SEL` option bit can make the chip ignore the BOOT0 **pin** entirely and
+> use the `nBOOT0` option bit instead.
 
 Buzz each J10 pin against 72 and 76, then against 68 and 69. Use a fine needle
 probe and verify you're on the right pin by counting from the dimple twice.
@@ -57,8 +72,8 @@ it is often a supply — if in doubt, leave it off and let the robot power itsel
 # does it answer at all?
 st-info --probe
 
-# or with OpenOCD
-openocd -f interface/stlink.cfg -f target/stm32f1x.cfg
+# or with OpenOCD -- note stm32f0x, NOT stm32f1x: this is a Cortex-M0 part
+openocd -f interface/stlink.cfg -f target/stm32f0x.cfg
 ```
 
 If it enumerates and reports a core and flash size, J10 is SWD and the port is
@@ -68,8 +83,10 @@ alive. Now try, exactly once:
 # in the OpenOCD telnet console (port 4444)
 > halt
 > flash info 0
-> dump_image /tmp/vacuum-fw.bin 0x08000000 0x20000
+> dump_image /tmp/vacuum-fw.bin 0x08000000 0x40000
 ```
+
+(`0x40000` = 256 KB, the STM32F091**VC**'s full flash.)
 
 Three outcomes:
 
@@ -81,6 +98,22 @@ Three outcomes:
 * **Won't halt / connect fails** → try `reset_config srst_only` and connect under
   reset (`-c "reset_config srst_only srst_nogate"`), the firmware may be
   reconfiguring PA13/PA14 as GPIO at boot.
+
+### The other way in: the UART system bootloader
+
+The F091 has an on-chip bootloader in system memory, reachable over **USART1
+(PA9/PA10)** or **USART2 (PA2/PA3)**, selected by BOOT0 at reset. If you can get
+BOOT0 high (pin 94, or a test point / pull-up resistor on that net):
+
+```bash
+stm32flash -b 57600 /dev/ttyUSB0                      # identify
+stm32flash -b 57600 -r fw.bin -S 0x08000000:0x40000 /dev/ttyUSB0   # read out
+```
+
+Same RDP rule applies — a protected chip refuses the read, and "unprotecting" it
+erases it. Exact bootloader pin options per part live in ST's AN2606, which I
+could not reach from this session, so confirm USART2's alternate pins there if
+USART1 doesn't answer.
 
 > ### ⚠️ The one thing that will brick your vacuum
 > Clearing RDP (`stm32f1x unlock 0`, `mass_erase`, ST-Link Utility's "Disable
@@ -115,16 +148,6 @@ periodic status frames.
 * **Nothing at any baud** → it's probably SWD after all, or the UART is only
   enabled in a factory build.
 
-## Reading the chip marking
+## The chip
 
-The photo's markings are destroyed by flash glare. To read them:
-
-1. Wipe the package with isopropyl alcohol and a lint-free cloth.
-2. Kill the flash. Use a **single light source at a very shallow angle** (a phone
-   torch almost parallel to the package) so the laser etching casts shadows.
-3. Shoot from directly above, macro, and rotate the board through four
-   orientations — one of them will catch the etch.
-
-You're looking for a line like `STM32F103VET6` plus a date/lot code. If it turns
-out to be a **GD32F103Vx**, everything above still applies — GD32 is pin- and
-register-compatible, and OpenOCD handles it with the same `stm32f1x` target.
+Confirmed: **STM32F091VCT6**.

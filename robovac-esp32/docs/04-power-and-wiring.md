@@ -48,6 +48,7 @@ supply pins. There are brushed motors a few centimetres away.
 ```
  pack + ──[500 mA fuse]──[MP1584 buck, set to 5.0 V]── ESP32 VIN
  pack − ────────────────────────────────────────────── ESP32 GND
+   (pack is 14.4-16.8 V on this machine — well within the MP1584's range)
 ```
 
 Set the buck's output with the robot's battery disconnected and a bench supply
@@ -59,7 +60,7 @@ them up before adjusting.
 ruined) shortly after. Either:
 
 * use a cheap "battery protection / low voltage disconnect" module set to 3.0 V
-  per cell, or
+  per cell (12.0 V for this 4S pack), or
 * have the ESP32 cut itself off: enable `deep_sleep` below a threshold voltage
   (block included in `esphome/robovac.yaml`, commented out).
 
@@ -72,8 +73,9 @@ ruined) shortly after. Either:
  GND     ──20 kΩ──┘
 ```
 
-Divider ratio 6:1 → a 4S Li-ion pack at 16.8 V max presents 2.80 V. Within range
-for an ADS1115 at `gain: 4.096` and for an ESP32 ADC at 12 dB attenuation.
+Divider ratio 6:1 → the V55 Pro's 4S Li-ion pack at 16.8 V full presents 2.80 V.
+Within range for an ADS1115 at `gain: 4.096` and for an ESP32 ADC at 12 dB
+attenuation.
 
 **Use the ADS1115 if you care about the number.** The ESP32's SAR ADC is
 non-linear and drifts with the Wi-Fi radio's current draw; you will see the
@@ -82,10 +84,11 @@ the internal ADC, calibrate it with `calibrate_linear` against a real meter at
 two points (full and near-empty).
 
 Convert voltage → percentage with the `calibrate_linear` block in
-`esphome/robovac.yaml`, and **measure your own pack's real curve** — the
-placeholder values there are for a generic 4S Li-ion and will be wrong for
-Ni-MH (which many 2019-era vacuums still used; a 14.4 V Ni-MH pack is 12 cells
-and has a completely different discharge shape).
+`esphome/robovac.yaml`. ILIFE publishes the V55 Pro as **14.4–14.8 V Li-ion,
+2600 mAh**, i.e. a 4S pack: 16.8 V full, 14.8 V nominal, ~13.2 V empty — the
+curve in the YAML reflects that. It's still only a starting point: log the real
+voltage across one full discharge and refit, because the robot's own cutoff is
+usually well above the cell-level minimum.
 
 ## 4. Dock / charging detection
 
