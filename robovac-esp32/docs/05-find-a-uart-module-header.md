@@ -34,9 +34,12 @@ roughly: `3V3` (or 5V), `GND`, `TX`, `RX`. Clues:
 * It's unpopulated, or has a connector with nothing plugged in.
 * It sits near the board edge or near the 3.3 V regulator, not near the motors.
 * Silkscreen names like `WIFI`, `WF`, `MOD`, `J?`, `UART`, `CN?`.
-* The two signal pins route back to the MCU — on an STM32F103Vx LQFP100 that
-  means **USART1 (PA9=pin 68, PA10=pin 69)**, USART2 (PA2=25, PA3=26) or
-  USART3 (PB10=69? no — PB10=47, PB11=48).
+* The two signal pins route back to the MCU. On the STM32F091V (LQFP100) the
+  likely landing spots are **USART1 (PA9 = pin 68, PA10 = pin 69)**,
+  USART2 (PA2 = 25, PA3 = 26) or USART3 (PB10 = 47, PB11 = 48). The F091 has
+  up to 8 USARTs, though, so don't treat that list as exhaustive — buzz the
+  pins rather than assume. See the provenance note in `01-identify-j10.md`
+  before trusting the numbers.
 
 Candidates on your board include J10 itself, and any of the small unused JSTs.
 Check *every* 3–6 pin connector that isn't obviously a motor or sensor.

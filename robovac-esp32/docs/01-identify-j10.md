@@ -116,7 +116,7 @@ could not reach from this session, so confirm USART2's alternate pins there if
 USART1 doesn't answer.
 
 > ### ⚠️ The one thing that will brick your vacuum
-> Clearing RDP (`stm32f1x unlock 0`, `mass_erase`, ST-Link Utility's "Disable
+> Clearing RDP (`stm32f0x unlock 0`, `mass_erase`, ST-Link Utility's "Disable
 > read-out protection") performs a **full chip erase**. The vacuum's firmware is
 > not available anywhere. There is no recovery. Never do this.
 

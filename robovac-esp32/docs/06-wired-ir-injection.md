@@ -80,8 +80,8 @@ In descending order of ease:
 3. **The MCU pin itself.** 0.5 mm pitch on an LQFP100. Doable with flux, a fine
    tip and 0.1 mm wire, but there is no reason to go here when 1 and 2 exist.
 
-Find the MCU end by buzzing the receiver's OUT to the MCU pins; on an
-STM32F103Vx it'll land on a timer-capture or EXTI-capable pin.
+Find the MCU end by buzzing the receiver's OUT to the MCU pins; on the
+STM32F091 it'll land on a timer-capture or EXTI-capable pin.
 
 ## Verifying before you trust it
 
